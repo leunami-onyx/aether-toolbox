@@ -1,0 +1,25 @@
+        var downloadInformation = new Array();
+downloadInformation[0] = new Object();
+downloadInformation[0].updateID ='55e4c288-1590-4fed-b4c1-248ebd64da45';
+downloadInformation[0].isHotFix =false;
+downloadInformation[0].enTitle ='Realtek Driver Update (10.79.50.1003)';
+downloadInformation[0].sizeLanguage ='';
+downloadInformation[0].files = new Array();
+downloadInformation[0].files[0] = new Object();
+downloadInformation[0].files[0].url = 'https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2026/01/16270d4d-ca9d-4fb6-a0f4-e4354f3f98bb_63e362b5d90631a42779ff2986cd9e92eb2dc96f.cab';
+downloadInformation[0].files[0].digest = 'Y+NitdkGMaQnef8phs2ekustyW8=';
+downloadInformation[0].files[0].sha256 = '5ss08U/zNlA28q0uHSa7A6mGoA1ByGjTp4hTIw59vW8=';
+downloadInformation[0].files[0].architectures = '';
+downloadInformation[0].files[0].languages = '';
+downloadInformation[0].files[0].longLanguages = '';
+downloadInformation[0].files[0].fileName = '16270d4d-ca9d-4fb6-a0f4-e4354f3f98bb_63e362b5d90631a42779ff2986cd9e92eb2dc96f.cab';
+downloadInformation[0].files[0].defaultFileNameLength = 128;
+downloadInformation[0].allFilesExist = false;
+                if (downloadInformation != null && downloadInformation.length > 0) {
+                    for (var updateIndex = 0; updateIndex < downloadInformation.length; updateIndex++) {
+                        updateElement.innerText = downloadInformation[updateIndex].enTitle;
+                        var files = downloadInformation[0].files;
+                if (typeof (downloadInformation) != typeof (Microsoft.UpdateServices.Catalog.Constants.UndefinedValue) && downloadInformation.length > 0) {
+                    for (i = 0; i < downloadInformation.length; i++) {
+                        progressUpdateID = downloadInformation[i].updateID;
+                ,downloadInformation//array of download information

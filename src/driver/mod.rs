@@ -1,0 +1,1622 @@
+pub mod catalog;
+pub mod install;
+pub mod lang;
+pub mod model;
+pub mod oem;
+pub mod scan;
+
+use catalog::Candidate;
+use eframe::egui;
+use install::InstallEvent;
+use lang::{strings, Lang};
+use model::{compare_versions, mask_serial, serial_label, Device, DeviceStatus, SystemInfo};
+use std::cmp::Ordering;
+use std::sync::mpsc::{channel, Receiver, Sender};
+
+const LOGO_RGBA: &[u8] = include_bytes!("../../assets/logo.rgba");
+const LOGO_SIZE: usize = 128;
+
+// ---------- Palet getartcraft, sama dengan Unbloat ----------
+#[derive(Clone, Copy)]
+struct Palet {
+    latar: egui::Color32,
+    kartu: egui::Color32,
+    kartu_hover: egui::Color32,
+    teks: egui::Color32,
+    teks_redup: egui::Color32,
+    kontrol: egui::Color32,
+    segment: egui::Color32,
+    garis: egui::Color32,
+}
+
+const PALET_GELAP: Palet = Palet {
+    latar: egui::Color32::from_rgb(24, 22, 19),
+    kartu: egui::Color32::from_rgb(36, 33, 28),
+    kartu_hover: egui::Color32::from_rgb(46, 42, 36),
+    teks: egui::Color32::from_rgb(245, 240, 232),
+    teks_redup: egui::Color32::from_rgb(168, 159, 145),
+    kontrol: egui::Color32::from_rgb(48, 44, 38),
+    segment: egui::Color32::from_rgb(28, 25, 21),
+    garis: egui::Color32::from_rgb(150, 140, 124),
+};
+
+const PALET_TERANG: Palet = Palet {
+    latar: egui::Color32::from_rgb(245, 240, 232),
+    kartu: egui::Color32::from_rgb(255, 252, 246),
+    kartu_hover: egui::Color32::from_rgb(238, 231, 218),
+    teks: egui::Color32::from_rgb(20, 18, 16),
+    teks_redup: egui::Color32::from_rgb(105, 98, 88),
+    kontrol: egui::Color32::from_rgb(235, 228, 214),
+    segment: egui::Color32::from_rgb(232, 224, 208),
+    garis: egui::Color32::from_rgb(38, 34, 29),
+};
+
+const AKSEN: egui::Color32 = egui::Color32::from_rgb(37, 64, 220);
+const AKSI_UTAMA: egui::Color32 = egui::Color32::from_rgb(232, 72, 28);
+const HIJAU: egui::Color32 = egui::Color32::from_rgb(34, 140, 80);
+const KUNING: egui::Color32 = egui::Color32::from_rgb(196, 138, 28);
+const MERAH: egui::Color32 = egui::Color32::from_rgb(200, 52, 36);
+
+fn visuals_tema(palet: Palet, terang: bool) -> egui::Visuals {
+    let mut v = egui::Visuals::dark();
+    v.dark_mode = !terang;
+    v.panel_fill = palet.latar;
+    v.window_fill = palet.latar;
+    v.faint_bg_color = palet.kartu;
+    v.extreme_bg_color = palet.segment;
+    v.code_bg_color = palet.segment;
+    v.override_text_color = Some(palet.teks);
+    v.hyperlink_color = AKSEN;
+    v.warn_fg_color = KUNING;
+    v.error_fg_color = MERAH;
+    v.selection.bg_fill = AKSEN;
+    v.selection.stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
+    v.window_stroke = egui::Stroke::new(1.0_f32, palet.garis);
+    v.window_corner_radius = egui::CornerRadius::same(2);
+    v.menu_corner_radius = egui::CornerRadius::same(2);
+    v.window_shadow = egui::Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: egui::Color32::from_black_alpha(70),
+    };
+    v.popup_shadow = egui::Shadow {
+        offset: [0, 4],
+        blur: 12,
+        spread: 0,
+        color: egui::Color32::from_black_alpha(60),
+    };
+    let widget = |bg: egui::Color32, fg: egui::Color32| egui::style::WidgetVisuals {
+        bg_fill: bg,
+        weak_bg_fill: bg,
+        bg_stroke: egui::Stroke::new(1.0_f32, palet.garis),
+        corner_radius: egui::CornerRadius::same(2),
+        fg_stroke: egui::Stroke::new(1.0_f32, fg),
+        expansion: 0.0,
+    };
+    v.widgets.noninteractive = widget(palet.kartu, palet.teks);
+    v.widgets.inactive = widget(palet.kontrol, palet.teks);
+    v.widgets.hovered = widget(palet.kartu_hover, palet.teks);
+    v.widgets.active = widget(AKSEN, palet.teks);
+    v.widgets.open = widget(palet.kartu_hover, palet.teks);
+    v
+}
+
+fn style_tema(palet: Palet, terang: bool) -> egui::Style {
+    let mut style = egui::Style::default();
+    style.spacing.item_spacing = egui::vec2(12.0, 10.0);
+    style.spacing.button_padding = egui::vec2(16.0, 9.0);
+    style.spacing.window_margin = egui::Margin::same(20);
+    style.spacing.indent = 20.0;
+    use egui::{FontFamily, FontId, TextStyle};
+    style.text_styles = [
+        (TextStyle::Heading, FontId::new(27.0, FontFamily::Proportional)),
+        (TextStyle::Body, FontId::new(15.0, FontFamily::Proportional)),
+        (TextStyle::Button, FontId::new(15.0, FontFamily::Proportional)),
+        (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
+        (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
+    ]
+    .into();
+    style.visuals = visuals_tema(palet, terang);
+    style
+}
+
+fn terapkan_tema(ctx: &egui::Context, terang: bool) {
+    // Kedua sisi tema diisi metrik yang sama, tema aktif dikunci
+    // ke pilihan pengguna. Beralih tema hanya mengganti warna.
+    ctx.set_style_of(egui::Theme::Light, style_tema(PALET_TERANG, true));
+    ctx.set_style_of(egui::Theme::Dark, style_tema(PALET_GELAP, false));
+    ctx.set_theme(if terang {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    });
+}
+
+// ---------- Ikon vektor garis, hitam di terang, krem di gelap ----------
+#[derive(Clone, Copy, PartialEq)]
+enum Ikon {
+    Pindai,
+    Cari,
+    Unduh,
+    Matahari,
+    Bulan,
+    Bahasa,
+    Perisai,
+    Centang,
+    Peringatan,
+    Chip,
+}
+
+fn gambar_ikon(painter: &egui::Painter, rect: egui::Rect, ikon: Ikon, warna: egui::Color32) {
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.32;
+    let stroke = egui::Stroke::new(1.8_f32, warna);
+    match ikon {
+        Ikon::Pindai => {
+            // Panah melingkar.
+            let mut points = Vec::new();
+            for i in 0..=20 {
+                let a = -0.4 + (i as f32 / 20.0) * std::f32::consts::TAU * 0.82;
+                points.push(egui::pos2(c.x + r * a.cos(), c.y + r * a.sin()));
+            }
+            painter.add(egui::Shape::line(points, stroke));
+            let tip = egui::pos2(c.x + r * 0.92, c.y - r * 0.39);
+            painter.line_segment([tip, egui::pos2(tip.x - r * 0.55, tip.y - r * 0.1)], stroke);
+            painter.line_segment([tip, egui::pos2(tip.x - r * 0.1, tip.y + r * 0.55)], stroke);
+        }
+        Ikon::Cari => {
+            painter.circle_stroke(egui::pos2(c.x - r * 0.25, c.y - r * 0.25), r * 0.75, stroke);
+            painter.line_segment(
+                [
+                    egui::pos2(c.x + r * 0.3, c.y + r * 0.3),
+                    egui::pos2(c.x + r, c.y + r),
+                ],
+                stroke,
+            );
+        }
+        Ikon::Unduh => {
+            painter.line_segment(
+                [egui::pos2(c.x, c.y - r), egui::pos2(c.x, c.y + r * 0.45)],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(c.x - r * 0.5, c.y),
+                    egui::pos2(c.x, c.y + r * 0.5),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(c.x + r * 0.5, c.y),
+                    egui::pos2(c.x, c.y + r * 0.5),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(c.x - r, c.y + r),
+                    egui::pos2(c.x + r, c.y + r),
+                ],
+                stroke,
+            );
+        }
+        Ikon::Matahari => {
+            painter.circle_stroke(c, r * 0.55, stroke);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::TAU / 8.0;
+                painter.line_segment(
+                    [
+                        egui::pos2(c.x + r * 0.8 * a.cos(), c.y + r * 0.8 * a.sin()),
+                        egui::pos2(c.x + r * 1.1 * a.cos(), c.y + r * 1.1 * a.sin()),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        Ikon::Bulan => {
+            let mut points = Vec::new();
+            for i in 0..=24 {
+                let a = std::f32::consts::FRAC_PI_2
+                    + (i as f32 / 24.0) * std::f32::consts::PI;
+                points.push(egui::pos2(c.x + r * a.cos(), c.y + r * a.sin()));
+            }
+            for i in 0..=24 {
+                let a = -std::f32::consts::FRAC_PI_2
+                    - (i as f32 / 24.0) * std::f32::consts::PI;
+                points.push(egui::pos2(
+                    c.x + r * 0.45 + r * 0.72 * a.cos(),
+                    c.y + r * a.sin(),
+                ));
+            }
+            painter.add(egui::Shape::line(points, stroke));
+        }
+        Ikon::Bahasa => {
+            painter.circle_stroke(c, r, stroke);
+            painter.line_segment(
+                [egui::pos2(c.x - r, c.y), egui::pos2(c.x + r, c.y)],
+                stroke,
+            );
+            let mut points = Vec::new();
+            for i in 0..=20 {
+                let a = -std::f32::consts::FRAC_PI_2
+                    + (i as f32 / 20.0) * std::f32::consts::TAU;
+                points.push(egui::pos2(
+                    c.x + r * 0.45 * a.cos(),
+                    c.y + r * a.sin(),
+                ));
+            }
+            painter.add(egui::Shape::line(points, stroke));
+        }
+        Ikon::Perisai => {
+            let points = vec![
+                egui::pos2(c.x, c.y - r),
+                egui::pos2(c.x + r * 0.8, c.y - r * 0.65),
+                egui::pos2(c.x + r * 0.8, c.y + r * 0.15),
+                egui::pos2(c.x, c.y + r),
+                egui::pos2(c.x - r * 0.8, c.y + r * 0.15),
+                egui::pos2(c.x - r * 0.8, c.y - r * 0.65),
+                egui::pos2(c.x, c.y - r),
+            ];
+            painter.add(egui::Shape::line(points, stroke));
+        }
+        Ikon::Centang => {
+            painter.line_segment(
+                [
+                    egui::pos2(c.x - r, c.y + r * 0.1),
+                    egui::pos2(c.x - r * 0.25, c.y + r * 0.75),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(c.x - r * 0.25, c.y + r * 0.75),
+                    egui::pos2(c.x + r, c.y - r * 0.7),
+                ],
+                stroke,
+            );
+        }
+        Ikon::Peringatan => {
+            let points = vec![
+                egui::pos2(c.x, c.y - r),
+                egui::pos2(c.x + r, c.y + r * 0.8),
+                egui::pos2(c.x - r, c.y + r * 0.8),
+                egui::pos2(c.x, c.y - r),
+            ];
+            painter.add(egui::Shape::line(points, stroke));
+            painter.line_segment(
+                [egui::pos2(c.x, c.y - r * 0.25), egui::pos2(c.x, c.y + r * 0.3)],
+                stroke,
+            );
+            painter.circle_filled(egui::pos2(c.x, c.y + r * 0.55), 1.6, warna);
+        }
+        Ikon::Chip => {
+            let kotak = egui::Rect::from_center_size(c, egui::vec2(r * 1.3, r * 1.3));
+            painter.rect_stroke(kotak, 0.0, stroke, egui::StrokeKind::Inside);
+            for i in -1..=1 {
+                let offset = i as f32 * r * 0.45;
+                painter.line_segment(
+                    [
+                        egui::pos2(c.x + offset, c.y - r * 0.65),
+                        egui::pos2(c.x + offset, c.y - r),
+                    ],
+                    stroke,
+                );
+                painter.line_segment(
+                    [
+                        egui::pos2(c.x + offset, c.y + r * 0.65),
+                        egui::pos2(c.x + offset, c.y + r),
+                    ],
+                    stroke,
+                );
+                painter.line_segment(
+                    [
+                        egui::pos2(c.x - r * 0.65, c.y + offset),
+                        egui::pos2(c.x - r, c.y + offset),
+                    ],
+                    stroke,
+                );
+                painter.line_segment(
+                    [
+                        egui::pos2(c.x + r * 0.65, c.y + offset),
+                        egui::pos2(c.x + r, c.y + offset),
+                    ],
+                    stroke,
+                );
+            }
+        }
+    }
+}
+
+// ---------- Kejadian dari thread pekerja ----------
+enum WorkerEvent {
+    Log(String),
+    ScanDone(Result<(SystemInfo, Vec<Device>), String>),
+    OemDownloadDone { name: String, result: Result<std::path::PathBuf, String> },
+    SearchDone {
+        instance_id: String,
+        result: Result<Vec<Candidate>, String>,
+    },
+    Install(InstallEvent),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Filter {
+    All,
+    Problems,
+    Missing,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum View {
+    Drivers,
+    Oem,
+}
+
+pub struct App {
+    terang: bool,
+    lang: Lang,
+    logo: Option<egui::TextureHandle>,
+    devices: Vec<Device>,
+    scanned: bool,
+    scanning: bool,
+    searching: bool,
+    installing: bool,
+    progress: f32,
+    progress_stage: String,
+    filter: Filter,
+    search_text: String,
+    selected: Option<usize>,
+    candidates: Vec<Candidate>,
+    candidates_for: String,
+    selected_candidate: Option<usize>,
+    restore_point: bool,
+    log_lines: Vec<String>,
+    log_path: std::path::PathBuf,
+    system: SystemInfo,
+    view: View,
+    serial_visible: bool,
+    oem_downloading: Option<String>,
+    oem_downloaded: std::collections::HashMap<String, std::path::PathBuf>,
+    confirm_run: Option<String>,
+    confirm_serial: bool,
+    tx: Sender<WorkerEvent>,
+    rx: Receiver<WorkerEvent>,
+}
+
+fn log_path() -> std::path::PathBuf {
+    crate::toolbox_log_path()
+}
+
+fn config_path() -> std::path::PathBuf {
+    crate::toolbox_config_path()
+}
+
+impl App {
+    pub fn new() -> Self {
+        let (tx, rx) = channel();
+        let mut terang = true;
+        let mut lang = Lang::En;
+        if let Ok(text) = std::fs::read_to_string(config_path()) {
+            for line in text.lines() {
+                match line.trim() {
+                    "theme=dark" => terang = false,
+                    "theme=light" => terang = true,
+                    "lang=id" => lang = Lang::Id,
+                    "lang=en" => lang = Lang::En,
+                    _ => {}
+                }
+            }
+        }
+        // Untuk tangkapan layar pengujian.
+        if std::env::var("AETHER_TOOLBOX_THEME").as_deref() == Ok("dark") {
+            terang = false;
+        }
+        if std::env::var("AETHER_TOOLBOX_LANG").as_deref() == Ok("id") {
+            lang = Lang::Id;
+        }
+        let mut app = App {
+            terang,
+            lang,
+            logo: None,
+            devices: Vec::new(),
+            scanned: false,
+            scanning: false,
+            searching: false,
+            installing: false,
+            progress: 0.0,
+            progress_stage: String::new(),
+            filter: Filter::All,
+            search_text: String::new(),
+            selected: None,
+            candidates: Vec::new(),
+            candidates_for: String::new(),
+            selected_candidate: None,
+            restore_point: true,
+            log_lines: Vec::new(),
+            log_path: log_path(),
+            system: SystemInfo::default(),
+            view: if std::env::var("AETHER_TOOLBOX_VIEW").as_deref() == Ok("oem") {
+                View::Oem
+            } else {
+                View::Drivers
+            },
+            serial_visible: false,
+            oem_downloading: None,
+            oem_downloaded: std::collections::HashMap::new(),
+            confirm_run: None,
+            confirm_serial: false,
+            tx,
+            rx,
+        };
+        app.log(format!(
+            "Aether Toolbox {} Driver module started. Log file: {}",
+            env!("CARGO_PKG_VERSION"),
+            app.log_path.display()
+        ));
+        if std::env::var("AETHER_TOOLBOX_DEMO").is_ok() {
+            app.start_scan();
+        }
+        app
+    }
+
+    fn save_config(&self) {
+        let text = format!(
+            "tema={0}\nbahasa={1}\ntheme={2}\nlang={3}\n",
+            if self.terang { "terang" } else { "gelap" },
+            if self.lang == Lang::Id { "indonesia" } else { "english" },
+            if self.terang { "light" } else { "dark" },
+            if self.lang == Lang::Id { "id" } else { "en" }
+        );
+        let _ = std::fs::write(config_path(), text);
+    }
+
+    fn palet(&self) -> Palet {
+        if self.terang {
+            PALET_TERANG
+        } else {
+            PALET_GELAP
+        }
+    }
+
+    fn log(&mut self, line: String) {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.log_path)
+        {
+            let _ = writeln!(f, "{}", line);
+        }
+        for part in line.lines() {
+            self.log_lines.push(part.to_string());
+        }
+        if self.log_lines.len() > 400 {
+            let excess = self.log_lines.len() - 400;
+            self.log_lines.drain(..excess);
+        }
+    }
+
+    pub fn start_scan(&mut self) {
+        if self.scanning {
+            return;
+        }
+        self.scanning = true;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let tx_log = tx.clone();
+            let result = scan::scan_devices(&mut |s| {
+                let _ = tx_log.send(WorkerEvent::Log(s.to_string()));
+            });
+            let _ = tx.send(WorkerEvent::ScanDone(result));
+        });
+    }
+
+    fn start_search(&mut self) {
+        let Some(device) = self.selected.and_then(|i| self.devices.get(i)).cloned() else {
+            return;
+        };
+        let Some(hwid) = device.primary_hwid().map(|s| s.to_string()) else {
+            self.log(format!("Device {} has no hardware ID", device.name));
+            return;
+        };
+        self.searching = true;
+        self.candidates.clear();
+        self.selected_candidate = None;
+        self.candidates_for = device.instance_id.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let tx_log = tx.clone();
+            let result = catalog::search(&hwid, &mut |s| {
+                let _ = tx_log.send(WorkerEvent::Log(s.to_string()));
+            });
+            let _ = tx.send(WorkerEvent::SearchDone {
+                instance_id: device.instance_id.clone(),
+                result,
+            });
+        });
+    }
+
+    fn start_install(&mut self) {
+        let Some(device) = self.selected.and_then(|i| self.devices.get(i)).cloned() else {
+            return;
+        };
+        let Some(candidate) = self
+            .selected_candidate
+            .and_then(|i| self.candidates.get(i))
+            .cloned()
+        else {
+            return;
+        };
+        self.installing = true;
+        self.progress = 0.0;
+        let restore = self.restore_point;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            install::run_install(device, candidate, restore, &|event| {
+                let _ = tx.send(WorkerEvent::Install(event));
+            });
+        });
+    }
+
+
+    fn start_oem_download(&mut self, entry: oem::OemEntry) {
+        if self.oem_downloading.is_some() {
+            return;
+        }
+        self.oem_downloading = Some(entry.name.clone());
+        self.log(format!(
+            "OEM download: {} {} from {}",
+            entry.name, entry.version, entry.url
+        ));
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let dir = oem::oem_download_dir();
+            let dest = dir.join(oem::file_name_from_url(&entry.url));
+            let tx_log = tx.clone();
+            let result = catalog::download_file(&entry.url, &dest, 0, &mut |_| {})
+                .and_then(|bytes| {
+                    use sha2::{Digest, Sha256};
+                    let data = std::fs::read(&dest)
+                        .map_err(|e| format!("Cannot read download: {}", e))?;
+                    let hash = format!("{:x}", Sha256::digest(&data));
+                    let _ = tx_log.send(WorkerEvent::Log(format!(
+                        "OEM download size {} bytes sha256 {}",
+                        bytes, hash
+                    )));
+                    Ok(dest.clone())
+                });
+            let _ = tx.send(WorkerEvent::OemDownloadDone {
+                name: entry.name.clone(),
+                result,
+            });
+        });
+    }
+
+    pub fn open_url(&mut self, url: &str) {
+        self.log(format!("Opening {}", url));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "", url])
+                .creation_flags(0x0800_0000)
+                .spawn();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+        }
+    }
+
+    fn open_folder(&mut self, path: &std::path::Path) {
+        self.log(format!("Opening folder {}", path.display()));
+        #[cfg(windows)]
+        {
+            let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+        }
+    }
+
+    pub fn poll_events(&mut self) {
+        while let Ok(event) = self.rx.try_recv() {
+            match event {
+                WorkerEvent::Log(line) => self.log(line),
+                WorkerEvent::ScanDone(result) => {
+                    self.scanning = false;
+                    match result {
+                        Ok((system, devices)) => {
+                            self.log(format!(
+                                "PC: {} {} serial {}",
+                                system.manufacturer,
+                                system.model,
+                                if system.serial.is_empty() {
+                                    "not detected".to_string()
+                                } else {
+                                    mask_serial(&system.serial)
+                                }
+                            ));
+                            self.log(format!("Scan complete: {} device(s)", devices.len()));
+                            self.system = system;
+                            self.devices = devices;
+                            self.scanned = true;
+                            self.selected = if self.devices.is_empty() {
+                                None
+                            } else {
+                                Some(0)
+                            };
+                            self.candidates.clear();
+                            self.selected_candidate = None;
+                        }
+                        Err(e) => self.log(format!("Scan failed: {}", e)),
+                    }
+                }
+                WorkerEvent::SearchDone {
+                    instance_id,
+                    result,
+                } => {
+                    self.searching = false;
+                    if instance_id == self.candidates_for {
+                        match result {
+                            Ok(rows) => {
+                                self.log(format!("Candidates: {}", rows.len()));
+                                self.candidates = rows;
+                                self.selected_candidate =
+                                    if self.candidates.is_empty() { None } else { Some(0) };
+                            }
+                            Err(e) => self.log(format!("Catalog search failed: {}", e)),
+                        }
+                    }
+                }
+                WorkerEvent::OemDownloadDone { name, result } => {
+                    self.oem_downloading = None;
+                    match result {
+                        Ok(path) => {
+                            self.log(format!("OEM download ready: {}", path.display()));
+                            self.oem_downloaded.insert(name, path);
+                        }
+                        Err(e) => self.log(format!("OEM download failed: {}", e)),
+                    }
+                }
+                WorkerEvent::Install(event) => match event {
+                    InstallEvent::Log(line) => self.log(line),
+                    InstallEvent::Progress(p, stage) => {
+                        self.progress = p;
+                        self.progress_stage = stage;
+                    }
+                    InstallEvent::Done(result) => {
+                        self.installing = false;
+                        match result {
+                            Ok(msg) => self.log(format!("Install result: {}", msg)),
+                            Err(e) => self.log(format!("Install stopped: {}", e)),
+                        }
+                    }
+                },
+            }
+        }
+    }
+
+
+    fn oem_view(&mut self, ui: &mut egui::Ui, palet: Palet, s: &'static lang::Strings) {
+        ui.label(
+            egui::RichText::new(s.oem_title)
+                .size(12.0)
+                .family(egui::FontFamily::Monospace)
+                .color(palet.teks_redup),
+        );
+        ui.label(egui::RichText::new(s.oem_intro).size(13.5).color(palet.teks_redup));
+        ui.label(egui::RichText::new(s.serial_note).size(12.5).color(palet.teks_redup));
+        ui.add_space(6.0);
+        if !self.scanned {
+            ui.label(egui::RichText::new(s.scan_first).color(palet.teks_redup));
+            return;
+        }
+        let brand = oem::normalize_manufacturer(&self.system.manufacturer);
+        let entries = oem::matching_entries(&self.system.manufacturer, &self.system.model);
+        let support = oem::support_page(&brand);
+        egui::ScrollArea::vertical()
+            .id_salt("oem")
+            .show(ui, |ui| {
+                if entries.is_empty() {
+                    ui.label(
+                        egui::RichText::new(if support.is_some() {
+                            s.oem_no_entries
+                        } else {
+                            s.oem_unknown_brand
+                        })
+                        .color(palet.teks),
+                    );
+                    ui.add_space(6.0);
+                }
+                for entry in &entries {
+                    egui::Frame::new()
+                        .fill(palet.kartu)
+                        .stroke(egui::Stroke::new(1.0_f32, palet.garis))
+                        .corner_radius(2.0)
+                        .inner_margin(egui::Margin::same(14))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} {}",
+                                            entry.name, entry.version
+                                        ))
+                                        .size(16.0)
+                                        .strong()
+                                        .color(palet.teks),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} \u{00b7} {} {}",
+                                            if entry.model_pattern.is_empty() {
+                                                entry.brand.clone()
+                                            } else {
+                                                format!("{} {}", entry.brand, entry.model_pattern)
+                                            },
+                                            s.verified_label,
+                                            entry.verified
+                                        ))
+                                        .size(12.5)
+                                        .family(egui::FontFamily::Monospace)
+                                        .color(palet.teks_redup),
+                                    );
+                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let downloaded =
+                                            self.oem_downloaded.get(&entry.name).cloned();
+                                        if let Some(path) = downloaded {
+                                            let confirm = self.confirm_run.as_deref()
+                                                == Some(entry.name.as_str());
+                                            let run_label = if confirm {
+                                                s.oem_confirm_run
+                                            } else {
+                                                s.oem_run_installer
+                                            };
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        egui::RichText::new(run_label)
+                                                            .color(egui::Color32::WHITE),
+                                                    )
+                                                    .fill(AKSI_UTAMA)
+                                                    .corner_radius(2.0)
+                                                    .min_size(egui::vec2(190.0, 40.0)),
+                                                )
+                                                .clicked()
+                                            {
+                                                if confirm {
+                                                    self.confirm_run = None;
+                                                    self.log(format!(
+                                                        "User runs OEM installer {}",
+                                                        path.display()
+                                                    ));
+                                                    #[cfg(windows)]
+                                                    {
+                                                        use std::os::windows::process::CommandExt;
+                                                        let _ = std::process::Command::new("cmd")
+                                                            .args([
+                                                                "/C",
+                                                                "start",
+                                                                "",
+                                                                &path.display().to_string(),
+                                                            ])
+                                                            .creation_flags(0x0800_0000)
+                                                            .spawn();
+                                                    }
+                                                    #[cfg(not(windows))]
+                                                    {
+                                                        let _ = std::process::Command::new(
+                                                            "xdg-open",
+                                                        )
+                                                        .arg(&path)
+                                                        .spawn();
+                                                    }
+                                                } else {
+                                                    self.confirm_run =
+                                                        Some(entry.name.clone());
+                                                }
+                                            }
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(s.oem_open_folder)
+                                                        .fill(palet.kontrol)
+                                                        .corner_radius(2.0)
+                                                        .min_size(egui::vec2(130.0, 40.0)),
+                                                )
+                                                .clicked()
+                                            {
+                                                if let Some(parent) = path.parent() {
+                                                    let parent = parent.to_path_buf();
+                                                    self.open_folder(&parent);
+                                                }
+                                            }
+                                        } else if entry.kind == "download" {
+                                            let busy = self.oem_downloading.as_deref()
+                                                == Some(entry.name.as_str());
+                                            let label =
+                                                if busy { s.oem_downloading } else { s.oem_download };
+                                            if ui
+                                                .add_enabled(
+                                                    self.oem_downloading.is_none(),
+                                                    egui::Button::new(
+                                                        egui::RichText::new(label)
+                                                            .color(egui::Color32::WHITE),
+                                                    )
+                                                    .fill(AKSEN)
+                                                    .corner_radius(2.0)
+                                                    .min_size(egui::vec2(150.0, 40.0)),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.start_oem_download(entry.clone());
+                                            }
+                                        } else {
+                                            let label = if entry.kind == "store" {
+                                                s.oem_open_store
+                                            } else {
+                                                s.oem_open_page
+                                            };
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        egui::RichText::new(label)
+                                                            .color(egui::Color32::WHITE),
+                                                    )
+                                                    .fill(AKSEN)
+                                                    .corner_radius(2.0)
+                                                    .min_size(egui::vec2(190.0, 40.0)),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.open_url(&entry.url.clone());
+                                            }
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new(if self.lang == Lang::Id {
+                                    &entry.risk_id
+                                } else {
+                                    &entry.risk_en
+                                })
+                                .size(13.0)
+                                .color(palet.teks_redup),
+                            );
+                            if self.oem_downloaded.contains_key(&entry.name) {
+                                ui.label(
+                                    egui::RichText::new(s.oem_downloaded)
+                                        .size(12.5)
+                                        .color(HIJAU),
+                                );
+                            }
+                        });
+                    ui.add_space(8.0);
+                }
+                if let Some(page) = &support {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(s.oem_open_support)
+                                    .fill(palet.kontrol)
+                                    .corner_radius(2.0)
+                                    .min_size(egui::vec2(240.0, 40.0)),
+                            )
+                            .clicked()
+                        {
+                            self.open_url(&page.url.clone());
+                        }
+                        if !page.serial_url.is_empty() && !self.system.serial.is_empty() {
+                            let label = if self.confirm_serial {
+                                s.oem_confirm_serial
+                            } else {
+                                s.oem_open_support_serial
+                            };
+                            if ui
+                                .add(
+                                    egui::Button::new(label)
+                                        .fill(palet.kontrol)
+                                        .corner_radius(2.0)
+                                        .min_size(egui::vec2(280.0, 40.0)),
+                                )
+                                .clicked()
+                            {
+                                if self.confirm_serial {
+                                    self.confirm_serial = false;
+                                    let url = page
+                                        .serial_url
+                                        .replace("{serial}", &self.system.serial);
+                                    self.log(
+                                        "User confirmed opening vendor support with serial"
+                                            .to_string(),
+                                    );
+                                    self.open_url(&url);
+                                } else {
+                                    self.confirm_serial = true;
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+    }
+
+    fn visible_devices(&self) -> Vec<usize> {
+        let query = self.search_text.to_lowercase();
+        self.devices
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| match self.filter {
+                Filter::All => true,
+                Filter::Problems => d.status != DeviceStatus::Ok,
+                Filter::Missing => d.status == DeviceStatus::MissingDriver,
+            })
+            .filter(|(_, d)| {
+                query.is_empty()
+                    || d.name.to_lowercase().contains(&query)
+                    || d.class.to_lowercase().contains(&query)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+}
+
+fn format_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    } else if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{} B", bytes)
+    }
+}
+
+impl App {
+    pub fn set_prefs(&mut self, terang: bool, english: bool) {
+        self.terang = terang;
+        self.lang = if english { Lang::En } else { Lang::Id };
+    }
+    pub fn set_view(&mut self, view: View) { self.view = view; }
+    pub fn system(&self) -> &SystemInfo { &self.system }
+    pub fn devices(&self) -> &[Device] { &self.devices }
+    pub fn scanned(&self) -> bool { self.scanned }
+    pub fn scanning(&self) -> bool { self.scanning }
+    pub fn ui(&mut self, ctx: &egui::Context) {
+        self.poll_events();
+        if self.scanning || self.searching || self.installing {
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        }
+        terapkan_tema(ctx, self.terang);
+        let palet = self.palet();
+        let s = strings(self.lang);
+        let warna_ikon = palet.teks;
+
+        if self.logo.is_none() {
+            let image = egui::ColorImage::from_rgba_unmultiplied(
+                [LOGO_SIZE, LOGO_SIZE],
+                LOGO_RGBA,
+            );
+            self.logo = Some(ctx.load_texture("logo", image, egui::TextureOptions::LINEAR));
+        }
+
+        // ---------- Bilah aksi modul ----------
+        egui::TopBottomPanel::top("aksi-driver")
+            .exact_height(58.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(palet.latar)
+                    .inner_margin(egui::Margin::symmetric(20, 8)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(if self.view == View::Oem {
+                            t_oem_title(self.lang)
+                        } else {
+                            t_driver_title(self.lang)
+                        })
+                        .size(13.0)
+                        .monospace()
+                        .strong()
+                        .color(palet.teks_redup),
+                    );
+                    ui.label(
+                        egui::RichText::new(if self.lang == Lang::En {
+                            "Pairs with Recommended Half and Full in Unbloat: Windows Update skips drivers, you install them here."
+                        } else {
+                            "Berpasangan dengan Rekomendasi Half dan Full di Unbloat: Windows Update melewati driver, kamu memasangnya di sini."
+                        })
+                        .size(12.5)
+                        .color(palet.teks_redup),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let scan_label = if self.scanning { s.scanning } else { s.scan };
+                        let (rect, resp) = ui.allocate_exact_size(
+                            egui::vec2(196.0, 42.0),
+                            if self.scanning {
+                                egui::Sense::hover()
+                            } else {
+                                egui::Sense::click()
+                            },
+                        );
+                        ui.painter().rect_filled(rect, 2.0, AKSI_UTAMA);
+                        let icon_rect = egui::Rect::from_center_size(
+                            egui::pos2(rect.left() + 26.0, rect.center().y),
+                            egui::vec2(20.0, 20.0),
+                        );
+                        gambar_ikon(ui.painter(), icon_rect, Ikon::Pindai, egui::Color32::WHITE);
+                        ui.painter().text(
+                            egui::pos2(rect.left() + 44.0, rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            scan_label,
+                            egui::FontId::new(15.0, egui::FontFamily::Proportional),
+                            egui::Color32::WHITE,
+                        );
+                        if resp.clicked() {
+                            self.start_scan();
+                        }
+                    });
+                });
+            });
+
+        // ---------- Catatan bawah ----------
+        egui::TopBottomPanel::bottom("catatan")
+            .exact_height(168.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(palet.latar)
+                    .inner_margin(egui::Margin::symmetric(20, 10)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(s.log_title)
+                            .size(12.0)
+                            .family(egui::FontFamily::Monospace)
+                            .color(palet.teks_redup),
+                    );
+                    ui.label(
+                        egui::RichText::new(self.log_path.display().to_string())
+                            .size(12.0)
+                            .family(egui::FontFamily::Monospace)
+                            .color(palet.teks_redup),
+                    );
+                });
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        for line in &self.log_lines {
+                            ui.label(
+                                egui::RichText::new(line)
+                                    .size(12.5)
+                                    .family(egui::FontFamily::Monospace)
+                                    .color(palet.teks),
+                            );
+                        }
+                    });
+            });
+
+        // ---------- Isi ----------
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(palet.latar)
+                    .inner_margin(egui::Margin::symmetric(20, 8)),
+            )
+            .show(ctx, |ui| {
+                if cfg!(not(windows)) {
+                    ui.label(
+                        egui::RichText::new(s.demo_banner)
+                            .size(13.0)
+                            .color(KUNING),
+                    );
+                    ui.add_space(4.0);
+                }
+                // ----- Info PC -----
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    if self.scanned {
+                        let brand = oem::normalize_manufacturer(&self.system.manufacturer);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}: {} {}",
+                                s.device_info, brand, self.system.model
+                            ))
+                            .size(13.5)
+                            .color(palet.teks),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}: {}",
+                                serial_label(&brand),
+                                if self.system.serial.is_empty() {
+                                    s.serial_none.to_string()
+                                } else if self.serial_visible {
+                                    self.system.serial.clone()
+                                } else {
+                                    mask_serial(&self.system.serial)
+                                }
+                            ))
+                            .size(13.0)
+                            .family(egui::FontFamily::Monospace)
+                            .color(palet.teks_redup),
+                        );
+                        if !self.system.serial.is_empty() {
+                            if ui
+                                .small_button(if self.serial_visible {
+                                    s.serial_hide
+                                } else {
+                                    s.serial_show
+                                })
+                                .clicked()
+                            {
+                                self.serial_visible = !self.serial_visible;
+                            }
+                            if ui.small_button(s.serial_copy).clicked() {
+                                ui.ctx().copy_text(self.system.serial.clone());
+                            }
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                if self.view == View::Oem {
+                    self.oem_view(ui, palet, s);
+                    return;
+                }
+                let total_width = ui.available_width();
+                let left_width = (total_width * 0.46).max(360.0);
+                ui.horizontal_top(|ui| {
+                    // ----- Kiri: daftar perangkat -----
+                    ui.vertical(|ui| {
+                        ui.set_width(left_width);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(s.devices)
+                                    .size(12.0)
+                                    .family(egui::FontFamily::Monospace)
+                                    .color(palet.teks_redup),
+                            );
+                            if self.scanned {
+                                let problems = self
+                                    .devices
+                                    .iter()
+                                    .filter(|d| d.status != DeviceStatus::Ok)
+                                    .count();
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} {} \u{00b7} {} {}",
+                                        self.devices.len(),
+                                        s.summary,
+                                        problems,
+                                        s.filter_problems.to_lowercase()
+                                    ))
+                                    .size(12.5)
+                                    .color(palet.teks_redup),
+                                );
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            for (filter, label) in [
+                                (Filter::All, s.filter_all),
+                                (Filter::Problems, s.filter_problems),
+                                (Filter::Missing, s.filter_missing),
+                            ] {
+                                let selected = self.filter == filter;
+                                let text = egui::RichText::new(label).size(13.5).color(
+                                    if selected {
+                                        egui::Color32::WHITE
+                                    } else {
+                                        palet.teks
+                                    },
+                                );
+                                let button = egui::Button::new(text)
+                                    .fill(if selected { AKSEN } else { palet.kontrol })
+                                    .stroke(egui::Stroke::new(1.0_f32, palet.garis))
+                                    .corner_radius(2.0)
+                                    .min_size(egui::vec2(0.0, 34.0));
+                                if ui.add(button).clicked() {
+                                    self.filter = filter;
+                                }
+                            }
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.search_text)
+                                    .hint_text(s.search_hint)
+                                    .desired_width(150.0),
+                            );
+                        });
+                        ui.add_space(4.0);
+                        let list_height = ui.available_height();
+                        egui::ScrollArea::vertical()
+                            .id_salt("daftar")
+                            .max_height(list_height)
+                            .show(ui, |ui| {
+                                if !self.scanned {
+                                    ui.label(
+                                        egui::RichText::new(s.scan_first)
+                                            .color(palet.teks_redup),
+                                    );
+                                    return;
+                                }
+                                let visible = self.visible_devices();
+                                if visible.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new(s.no_devices)
+                                            .color(palet.teks_redup),
+                                    );
+                                }
+                                for index in visible {
+                                    let device = &self.devices[index];
+                                    let selected = self.selected == Some(index);
+                                    let (rect, resp) = ui.allocate_exact_size(
+                                        egui::vec2(ui.available_width(), 58.0),
+                                        egui::Sense::click(),
+                                    );
+                                    let fill = if selected {
+                                        palet.kartu_hover
+                                    } else if resp.hovered() {
+                                        palet.kartu_hover
+                                    } else {
+                                        palet.kartu
+                                    };
+                                    ui.painter().rect_filled(rect, 2.0, fill);
+                                    ui.painter().rect_stroke(
+                                        rect,
+                                        2.0,
+                                        egui::Stroke::new(
+                                            1.0_f32,
+                                            if selected { AKSEN } else { palet.garis },
+                                        ),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    let (status_text, status_color, ikon) =
+                                        match device.status {
+                                            DeviceStatus::Ok => {
+                                                (s.status_ok, HIJAU, Ikon::Centang)
+                                            }
+                                            DeviceStatus::Problem => {
+                                                (s.status_problem, KUNING, Ikon::Peringatan)
+                                            }
+                                            DeviceStatus::MissingDriver => {
+                                                (s.status_missing, MERAH, Ikon::Peringatan)
+                                            }
+                                        };
+                                    let icon_rect = egui::Rect::from_center_size(
+                                        egui::pos2(rect.left() + 24.0, rect.center().y),
+                                        egui::vec2(20.0, 20.0),
+                                    );
+                                    gambar_ikon(ui.painter(), icon_rect, ikon, status_color);
+                                    let name = truncate(&device.name, 44);
+                                    ui.painter().text(
+                                        egui::pos2(rect.left() + 44.0, rect.top() + 18.0),
+                                        egui::Align2::LEFT_CENTER,
+                                        name,
+                                        egui::FontId::new(
+                                            14.5,
+                                            egui::FontFamily::Proportional,
+                                        ),
+                                        palet.teks,
+                                    );
+                                    let sub = format!(
+                                        "{} \u{00b7} {} \u{00b7} {}",
+                                        if device.class.is_empty() {
+                                            s.none_label
+                                        } else {
+                                            &device.class
+                                        },
+                                        status_text,
+                                        if device.driver_version.is_empty() {
+                                            s.none_label.to_string()
+                                        } else {
+                                            device.driver_version.clone()
+                                        }
+                                    );
+                                    ui.painter().text(
+                                        egui::pos2(rect.left() + 44.0, rect.top() + 40.0),
+                                        egui::Align2::LEFT_CENTER,
+                                        truncate(&sub, 58),
+                                        egui::FontId::new(12.5, egui::FontFamily::Monospace),
+                                        palet.teks_redup,
+                                    );
+                                    if resp.clicked() && self.selected != Some(index) {
+                                        self.selected = Some(index);
+                                        self.candidates.clear();
+                                        self.selected_candidate = None;
+                                        self.candidates_for.clear();
+                                    }
+                                    ui.add_space(6.0);
+                                }
+                            });
+                    });
+
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+
+                    // ----- Kanan: detail dan kandidat -----
+                    ui.vertical(|ui| {
+                        let Some(device) = self
+                            .selected
+                            .and_then(|i| self.devices.get(i))
+                            .cloned()
+                        else {
+                            ui.label(
+                                egui::RichText::new(s.pick_device).color(palet.teks_redup),
+                            );
+                            return;
+                        };
+                        ui.horizontal(|ui| {
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+                            gambar_ikon(ui.painter(), rect, Ikon::Chip, warna_ikon);
+                            ui.label(
+                                egui::RichText::new(&device.name)
+                                    .size(18.0)
+                                    .strong()
+                                    .color(palet.teks),
+                            );
+                        });
+                        ui.label(
+                            egui::RichText::new(s.current_driver)
+                                .size(12.0)
+                                .family(egui::FontFamily::Monospace)
+                                .color(palet.teks_redup),
+                        );
+                        let kosong = s.none_label;
+                        ui.label(format!(
+                            "{}: {}    {}: {}    {}: {}",
+                            s.version_label,
+                            if device.driver_version.is_empty() {
+                                kosong
+                            } else {
+                                &device.driver_version
+                            },
+                            s.date_label,
+                            if device.driver_date.is_empty() {
+                                kosong
+                            } else {
+                                &device.driver_date
+                            },
+                            s.provider_label,
+                            if device.driver_provider.is_empty() {
+                                kosong
+                            } else {
+                                &device.driver_provider
+                            },
+                        ));
+                        ui.label(
+                            egui::RichText::new(s.hardware_id)
+                                .size(12.0)
+                                .family(egui::FontFamily::Monospace)
+                                .color(palet.teks_redup),
+                        );
+                        ui.label(
+                            egui::RichText::new(
+                                device.primary_hwid().unwrap_or(kosong),
+                            )
+                            .size(12.5)
+                            .family(egui::FontFamily::Monospace)
+                            .color(palet.teks),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            let label = if self.searching {
+                                s.finding
+                            } else {
+                                s.find_driver
+                            };
+                            let button = egui::Button::new(
+                                egui::RichText::new(label)
+                                    .size(14.5)
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(AKSEN)
+                            .corner_radius(2.0)
+                            .min_size(egui::vec2(220.0, 40.0));
+                            if ui
+                                .add_enabled(!self.searching && !self.installing, button)
+                                .clicked()
+                            {
+                                self.start_search();
+                            }
+                            ui.label(
+                                egui::RichText::new(s.manual_note)
+                                    .size(12.5)
+                                    .color(palet.teks_redup),
+                            );
+                        });
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(s.candidates)
+                                .size(12.0)
+                                .family(egui::FontFamily::Monospace)
+                                .color(palet.teks_redup),
+                        );
+                        let cand_height = (ui.available_height() - 150.0).max(120.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("kandidat")
+                            .max_height(cand_height)
+                            .show(ui, |ui| {
+                                if self.candidates.is_empty() && !self.searching {
+                                    if self.candidates_for == device.instance_id {
+                                        ui.label(
+                                            egui::RichText::new(s.no_candidates)
+                                                .color(palet.teks_redup),
+                                        );
+                                    }
+                                }
+                                for (index, cand) in self.candidates.clone().iter().enumerate() {
+                                    let selected = self.selected_candidate == Some(index);
+                                    let (rect, resp) = ui.allocate_exact_size(
+                                        egui::vec2(ui.available_width(), 74.0),
+                                        egui::Sense::click(),
+                                    );
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        2.0,
+                                        if selected || resp.hovered() {
+                                            palet.kartu_hover
+                                        } else {
+                                            palet.kartu
+                                        },
+                                    );
+                                    ui.painter().rect_stroke(
+                                        rect,
+                                        2.0,
+                                        egui::Stroke::new(
+                                            1.0_f32,
+                                            if selected { AKSEN } else { palet.garis },
+                                        ),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    // Kotak pilihan manual.
+                                    let box_rect = egui::Rect::from_center_size(
+                                        egui::pos2(rect.left() + 22.0, rect.center().y),
+                                        egui::vec2(18.0, 18.0),
+                                    );
+                                    ui.painter().rect_stroke(
+                                        box_rect,
+                                        2.0,
+                                        egui::Stroke::new(1.4_f32, palet.teks),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    if selected {
+                                        gambar_ikon(
+                                            ui.painter(),
+                                            box_rect.shrink(2.0),
+                                            Ikon::Centang,
+                                            AKSEN,
+                                        );
+                                    }
+                                    ui.painter().text(
+                                        egui::pos2(rect.left() + 48.0, rect.top() + 16.0),
+                                        egui::Align2::LEFT_CENTER,
+                                        truncate(&cand.title, 62),
+                                        egui::FontId::new(
+                                            14.5,
+                                            egui::FontFamily::Proportional,
+                                        ),
+                                        palet.teks,
+                                    );
+                                    let relasi = if device.driver_version.is_empty() {
+                                        String::new()
+                                    } else if compare_versions(
+                                        &cand.version,
+                                        &device.driver_version,
+                                    ) == Ordering::Greater
+                                    {
+                                        format!(" \u{00b7} {}", s.newer)
+                                    } else {
+                                        format!(" \u{00b7} {}", s.same_or_older)
+                                    };
+                                    ui.painter().text(
+                                        egui::pos2(rect.left() + 48.0, rect.top() + 38.0),
+                                        egui::Align2::LEFT_CENTER,
+                                        format!(
+                                            "{} \u{00b7} {} \u{00b7} {}{}",
+                                            cand.version,
+                                            cand.date,
+                                            format_size(cand.size_bytes),
+                                            relasi
+                                        ),
+                                        egui::FontId::new(12.5, egui::FontFamily::Monospace),
+                                        palet.teks_redup,
+                                    );
+                                    let products = if cand.mentions_windows10() {
+                                        truncate(&cand.products, 78)
+                                    } else {
+                                        format!("{} \u{00b7} {}", s.win11_warning, truncate(&cand.products, 40))
+                                    };
+                                    ui.painter().text(
+                                        egui::pos2(rect.left() + 48.0, rect.top() + 58.0),
+                                        egui::Align2::LEFT_CENTER,
+                                        products,
+                                        egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                                        if cand.mentions_windows10() {
+                                            palet.teks_redup
+                                        } else {
+                                            KUNING
+                                        },
+                                    );
+                                    if resp.clicked() {
+                                        self.selected_candidate = Some(index);
+                                    }
+                                    ui.add_space(6.0);
+                                }
+                            });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+                            gambar_ikon(ui.painter(), rect, Ikon::Perisai, warna_ikon);
+                            ui.checkbox(&mut self.restore_point, s.restore_point);
+                        });
+                        if self.installing {
+                            let stage = match self.progress_stage.as_str() {
+                                "links" => s.progress_links,
+                                "download" => s.progress_download,
+                                "extract" => s.progress_extract,
+                                "restore" => s.progress_restore,
+                                "install" => s.progress_install,
+                                "done" => s.progress_done,
+                                _ => s.installing,
+                            };
+                            ui.add(
+                                egui::ProgressBar::new(self.progress)
+                                    .desired_width(420.0)
+                                    .text(format!(
+                                        "{} {}%",
+                                        stage,
+                                        (self.progress * 100.0) as u32
+                                    )),
+                            );
+                        } else {
+                            let button = egui::Button::new(
+                                egui::RichText::new(s.install_selected)
+                                    .size(15.0)
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(AKSI_UTAMA)
+                            .corner_radius(2.0)
+                            .min_size(egui::vec2(300.0, 44.0));
+                            let enabled = self.selected_candidate.is_some();
+                            if ui.add_enabled(enabled, button).clicked() {
+                                self.start_install();
+                            }
+                        }
+                        ui.label(
+                            egui::RichText::new(s.rollback_note)
+                                .size(12.0)
+                                .color(palet.teks_redup),
+                        );
+                    });
+                });
+            });
+    }
+}
+
+fn t_driver_title(lang: Lang) -> &'static str {
+    if lang == Lang::En { "DRIVER" } else { "DRIVER" }
+}
+fn t_oem_title(lang: Lang) -> &'static str {
+    if lang == Lang::En { "OEM APPS" } else { "APLIKASI OEM" }
+}
+
+fn truncate(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        text.to_string()
+    } else {
+        let cut: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{}\u{2026}", cut.trim_end())
+    }
+}
+

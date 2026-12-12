@@ -1,0 +1,27 @@
+[package]
+name = "aether-toolbox"
+version = "0.1.0"
+edition = "2021"
+description = "Aether Toolbox: Unbloat, Driver, OEM Apps, and Device Info in one lightweight Rust exe"
+license = "MIT"
+
+[dependencies]
+ureq = { version = "2", default-features = false, features = ["tls", "gzip", "proxy-from-env", "native-certs"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[build-dependencies]
+winresource = "0.1"
