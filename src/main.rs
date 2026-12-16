@@ -1109,8 +1109,8 @@ impl ToolboxApp {
                         (
                             "Driver",
                             "Driver",
-                            "Scan devices and install official signed drivers from Microsoft Update Catalog, matched by hardware ID, with a restore point first.",
-                            "Pindai perangkat dan pasang driver resmi bertanda tangan dari Microsoft Update Catalog, dicocokkan dengan ID perangkat keras, dengan restore point lebih dulu.",
+                            "Scan devices, list official Microsoft Update Catalog drivers matched by hardware ID, copy download links, and export the list as text.",
+                            "Pindai perangkat, tampilkan daftar driver resmi Microsoft Update Catalog yang dicocokkan dengan ID perangkat keras, salin tautan unduhan, dan ekspor daftar sebagai teks.",
                         ),
                         (
                             "OEM Apps",

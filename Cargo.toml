@@ -1,6 +1,6 @@
 [package]
 name = "aether-toolbox"
-version = "0.1.0"
+version = "0.3.3"
 edition = "2021"
 description = "Aether Toolbox: Unbloat, Driver, OEM Apps, and Device Info in one lightweight Rust exe"
 license = "MIT"

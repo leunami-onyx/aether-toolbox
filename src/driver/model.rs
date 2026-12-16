@@ -18,6 +18,7 @@ pub struct Device {
     pub problem_code: u32,
     pub instance_id: String,
     pub hardware_ids: Vec<String>,
+    pub compatible_ids: Vec<String>,
     pub driver_version: String,
     pub driver_date: String,
     pub driver_provider: String,
@@ -143,6 +144,44 @@ pub fn catalog_date_key(date: &str) -> u32 {
     y * 10000 + m * 100 + d
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UpdateState {
+    NotChecked,
+    Checking,
+    UpdateAvailable,
+    UpToDate,
+    Missing,
+    NoCatalog,
+    CheckFailed,
+    Skipped,
+}
+
+/// Klasifikasi dari versi terpasang vs versi katalog terbaik.
+/// Versi katalog kosong tidak pernah diklaim lebih baru.
+pub fn classify_update(status: DeviceStatus, installed: &str, catalog: Option<&str>) -> UpdateState {
+    match catalog {
+        None => {
+            if status == DeviceStatus::MissingDriver { UpdateState::Missing } else { UpdateState::NoCatalog }
+        }
+        Some(v) if v.trim().is_empty() => {
+            if status == DeviceStatus::MissingDriver || installed.trim().is_empty() {
+                UpdateState::Missing
+            } else {
+                UpdateState::NoCatalog
+            }
+        }
+        Some(v) => {
+            if status == DeviceStatus::MissingDriver || installed.trim().is_empty() {
+                UpdateState::Missing
+            } else if compare_versions(v, installed) == Ordering::Greater {
+                UpdateState::UpdateAvailable
+            } else {
+                UpdateState::UpToDate
+            }
+        }
+    }
+}
+
 /// Parse keluaran JSON dari skrip scan PowerShell.
 /// Skrip mengeluarkan array objek dengan field tetap.
 pub fn parse_scan_json(text: &str) -> Result<(SystemInfo, Vec<Device>), String> {
@@ -198,6 +237,16 @@ pub fn parse_scan_json(text: &str) -> Result<(SystemInfo, Vec<Device>), String> 
             Some(serde_json::Value::String(s)) => vec![normalize_hwid(s)],
             _ => Vec::new(),
         };
+        let compatible_ids = match item.get("CompatibleIDs") {
+            Some(serde_json::Value::Array(a)) => a
+                .iter()
+                .filter_map(|v| v.as_str())
+                .map(normalize_hwid)
+                .filter(|s| !s.is_empty())
+                .collect(),
+            Some(serde_json::Value::String(s)) => vec![normalize_hwid(s)],
+            _ => Vec::new(),
+        };
         let name = get("Name");
         if name.is_empty() {
             continue;
@@ -209,6 +258,7 @@ pub fn parse_scan_json(text: &str) -> Result<(SystemInfo, Vec<Device>), String> 
             problem_code,
             instance_id: get("InstanceId"),
             hardware_ids,
+            compatible_ids,
             driver_version,
             driver_date: get("DriverDate"),
             driver_provider: get("DriverProvider"),
@@ -380,6 +430,16 @@ pub fn parse_system_info(value: &serde_json::Value) -> SystemInfo {
 #[cfg(test)]
 mod serial_tests {
     use super::*;
+
+    #[test]
+    fn klasifikasi_update() {
+        assert_eq!(classify_update(DeviceStatus::Ok, "1.0", Some("2.0")), UpdateState::UpdateAvailable);
+        assert_eq!(classify_update(DeviceStatus::Ok, "2.0", Some("2.0")), UpdateState::UpToDate);
+        assert_eq!(classify_update(DeviceStatus::Ok, "3.0", Some("2.0")), UpdateState::UpToDate);
+        assert_eq!(classify_update(DeviceStatus::MissingDriver, "", Some("2.0")), UpdateState::Missing);
+        assert_eq!(classify_update(DeviceStatus::Ok, "1.0", None), UpdateState::NoCatalog);
+        assert_eq!(classify_update(DeviceStatus::Ok, "1.0", Some("")), UpdateState::NoCatalog);
+    }
 
     #[test]
     fn serial_sampah_ditolak() {

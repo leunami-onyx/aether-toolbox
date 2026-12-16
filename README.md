@@ -5,7 +5,7 @@ by Imanuel.
 
 **Tested on Windows 10 22H2** on Imanuel's Acer Predator Triton 300
 (PT315-51). Aether Toolbox brings together the Unbloat debloater and the
-Aether Driver updater, and adds OEM companion apps and device information.
+Aether Driver list, and adds OEM companion apps and device information.
 It succeeds the standalone [Unbloat](https://github.com/leunami-onyx/unbloat)
 project, which is archived; Unbloat lives on as a module here.
 
@@ -15,10 +15,12 @@ project, which is archived; Unbloat lives on as a module here.
   telemetry and background processes, downloads Brave from the official
   server, per-app uninstall, visible restore point control before applying.
   Fully manual, no presets. Items are labelled by tier and status.
-- **Driver**: scans devices, finds official signed drivers in the Microsoft
+- **Driver**: scans devices, checks every device against the Microsoft
   Update Catalog by exact hardware ID over direct HTTPS (no embedded
-  browser), and installs only what you pick, with a restore point first and
-  a full log.
+  browser), and lists installed versus available versions with the
+  official download link for each candidate. Copy a link per driver or
+  export the full list as text to `Downloads\AetherToolbox`. The app
+  does not download, install, or uninstall drivers.
 - **OEM Apps**: companion apps per brand and model from a curated catalog of
   official vendor links only. Brands without a catalog entry yet get a link
   to the vendor's official support page.
@@ -52,7 +54,7 @@ Custom / unknown instead of guessing.
   this mode. Fully reversible by applying Normal.
 
 Recommended Half and Full pair with the Driver module: Windows Update skips
-drivers, and you install them manually in the Driver module.
+drivers, and the Driver module lists the official download links.
 
 ## Official sources and privacy
 
@@ -71,8 +73,8 @@ drivers, and you install them manually in the Driver module.
 
 ## Download
 
-Get `aether-toolbox.exe` from the
-[latest release](https://github.com/leunami-onyx/aether-toolbox/releases/latest).
+Get `aether-toolbox-0.3.3.exe` from the
+[v0.3.3 release](https://github.com/leunami-onyx/aether-toolbox/releases/tag/v0.3.3).
 No installer, no extra runtime. The app requests administrator rights on
 start.
 
@@ -81,20 +83,21 @@ leunami-onyx), so Windows SmartScreen may warn that the publisher is not
 verified. That is expected for a small independent tool. Verify the file
 before running it:
 
-- SHA256 (v0.1.0):
-  `dc023590faf10b6b41afd49933392d358a62eae1bfde0b64f24bb0d39291260b`
+- SHA256 (v0.3.3):
+  `e0aaf0e66e80632774ceaea975e3cfb974dfb71d880f8f6b1c18c42dce7e594d`
 
 ## Technology
 
 Rust, one executable, egui/eframe GUI. No installer, no embedded browser,
 no bundled runtime. MIT license, Copyright (c) 2026 Imanuel.
 
-## Honest limits of v0.1.0
+## Honest limits of v0.3.3
 
 - The OEM catalog grows in stages; not every model of every brand is covered
   yet.
 - Driver catalog search reads the first page only (up to 25 candidates).
-- Automatic driver rollback is not included yet; the previous driver is
-  recorded in the log for manual rollback in Device Manager.
+- The Driver module does not download, install, or uninstall drivers.
+  It lists status and official download links, and exports that list
+  as text.
 - With the custom title bar, Windows snap (drag to screen edge, Win+arrow)
   may be less complete than with the standard title bar.

@@ -1,5 +1,4 @@
 pub mod catalog;
-pub mod install;
 pub mod lang;
 pub mod model;
 pub mod oem;
@@ -7,9 +6,8 @@ pub mod scan;
 
 use catalog::Candidate;
 use eframe::egui;
-use install::InstallEvent;
 use lang::{strings, Lang};
-use model::{compare_versions, mask_serial, serial_label, Device, DeviceStatus, SystemInfo};
+use model::{classify_update, compare_versions, hwid_variants, mask_serial, normalize_hwid, serial_label, Device, DeviceStatus, SystemInfo, UpdateState};
 use std::cmp::Ordering;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -338,14 +336,207 @@ enum WorkerEvent {
         instance_id: String,
         result: Result<Vec<Candidate>, String>,
     },
-    Install(InstallEvent),
+    UpdateCheckDone {
+        generation: u64,
+        instance_ids: Vec<String>,
+        result: Result<Vec<Candidate>, String>,
+    },
+    LinkDone {
+        update_id: String,
+        result: Result<String, String>,
+    },
+    ExportDone {
+        result: Result<(std::path::PathBuf, std::collections::HashMap<String, String>), String>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Filter {
     All,
-    Problems,
+    Updates,
     Missing,
+    Problems,
+    UpToDate,
+}
+
+#[derive(Clone)]
+struct DriverCheck {
+    state: UpdateState,
+    candidates: Vec<Candidate>,
+}
+
+#[derive(Clone)]
+struct ExportRow {
+    device: Device,
+    state: UpdateState,
+    candidate: Option<Candidate>,
+}
+
+fn export_rank(state: UpdateState) -> u8 {
+    match state {
+        UpdateState::UpdateAvailable => 0,
+        UpdateState::Missing => 1,
+        UpdateState::CheckFailed => 2,
+        UpdateState::Checking => 3,
+        UpdateState::NoCatalog => 4,
+        UpdateState::NotChecked => 5,
+        UpdateState::Skipped => 6,
+        UpdateState::UpToDate => 7,
+    }
+}
+
+fn export_status(state: UpdateState, indonesian: bool) -> &'static str {
+    match (state, indonesian) {
+        (UpdateState::UpdateAvailable, false) => "Update available",
+        (UpdateState::UpdateAvailable, true) => "Perlu update",
+        (UpdateState::Missing, false) => "Missing driver",
+        (UpdateState::Missing, true) => "Driver hilang",
+        (UpdateState::UpToDate, false) => "Up to date",
+        (UpdateState::UpToDate, true) => "Sudah terbaru",
+        (UpdateState::Checking, false) => "Checking",
+        (UpdateState::Checking, true) => "Sedang dicek",
+        (UpdateState::NoCatalog, false) => "Not in catalog",
+        (UpdateState::NoCatalog, true) => "Tidak ada di katalog",
+        (UpdateState::CheckFailed, false) => "Check failed",
+        (UpdateState::CheckFailed, true) => "Gagal dicek",
+        (UpdateState::Skipped, false) => "Skipped",
+        (UpdateState::Skipped, true) => "Dilewati",
+        (UpdateState::NotChecked, false) => "Not checked yet",
+        (UpdateState::NotChecked, true) => "Belum dicek",
+    }
+}
+
+fn build_export_text(
+    system: &SystemInfo,
+    rows: &[ExportRow],
+    links: &std::collections::HashMap<String, String>,
+    indonesian: bool,
+) -> String {
+    let mut out = String::new();
+    out.push_str(if indonesian {
+        "Aether Toolbox - Daftar Driver\n"
+    } else {
+        "Aether Toolbox - Driver List\n"
+    });
+    out.push_str(&format!(
+        "{}: {} {}\n",
+        if indonesian { "PC" } else { "PC" },
+        system.manufacturer,
+        system.model
+    ));
+    out.push_str(if indonesian {
+        "Sumber tautan: Microsoft Update Catalog. Aplikasi tidak mengunduh atau memasang driver.\n\n"
+    } else {
+        "Link source: Microsoft Update Catalog. This app does not download or install drivers.\n\n"
+    });
+    for row in rows {
+        let device = &row.device;
+        out.push_str(&format!(
+            "[{}] {}\n",
+            export_status(row.state, indonesian),
+            device.name
+        ));
+        out.push_str(&format!(
+            "  {}: {} | {}: {} | {}: {}\n",
+            if indonesian { "Terpasang" } else { "Installed" },
+            if device.driver_version.is_empty() { "-" } else { &device.driver_version },
+            if indonesian { "Kelas" } else { "Class" },
+            if device.class.is_empty() { "-" } else { &device.class },
+            if indonesian { "Penyedia" } else { "Provider" },
+            if device.driver_provider.is_empty() { "-" } else { &device.driver_provider },
+        ));
+        if let Some(candidate) = &row.candidate {
+            out.push_str(&format!(
+                "  {}: {} ({}) - {}\n",
+                if indonesian { "Kandidat" } else { "Candidate" },
+                candidate.version,
+                candidate.date,
+                candidate.title
+            ));
+            let link = candidate
+                .download_url
+                .as_ref()
+                .or_else(|| links.get(&candidate.update_id));
+            out.push_str(&format!(
+                "  {}: {}\n",
+                if indonesian { "Tautan unduhan" } else { "Download link" },
+                link.map(|s| s.as_str()).unwrap_or("-")
+            ));
+        } else {
+            out.push_str(&format!(
+                "  {}: -\n",
+                if indonesian { "Tautan unduhan" } else { "Download link" }
+            ));
+        }
+        out.push_str(&format!(
+            "  {}: {}\n\n",
+            if indonesian { "ID perangkat keras" } else { "Hardware ID" },
+            device.primary_hwid().unwrap_or("-")
+        ));
+    }
+    out
+}
+
+fn export_driver_list(
+    system: &SystemInfo,
+    rows: &[ExportRow],
+    indonesian: bool,
+) -> Result<(std::path::PathBuf, std::collections::HashMap<String, String>), String> {
+    let mut links: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut wanted: Vec<String> = Vec::new();
+    for row in rows {
+        if let Some(candidate) = &row.candidate {
+            if let Some(url) = &candidate.download_url {
+                links.insert(candidate.update_id.clone(), url.clone());
+            } else if !wanted.contains(&candidate.update_id) {
+                wanted.push(candidate.update_id.clone());
+            }
+        }
+    }
+    // Minta tautan resmi katalog, empat pekerja. Ini hanya
+    // membaca tautan, paket driver tidak diunduh.
+    let chunks: Vec<Vec<String>> = (0..4)
+        .map(|i| {
+            wanted
+                .iter()
+                .skip(i)
+                .step_by(4)
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .filter(|c| !c.is_empty())
+        .collect();
+    let resolved: Vec<(String, String)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| {
+                scope.spawn(move || {
+                    chunk
+                        .into_iter()
+                        .filter_map(|update_id| {
+                            catalog::download_links(&update_id)
+                                .ok()
+                                .and_then(|files| files.into_iter().next())
+                                .map(|file| (update_id, file.url))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    for (update_id, url) in resolved {
+        links.insert(update_id, url);
+    }
+    let text = build_export_text(system, rows, &links, indonesian);
+    let dir = oem::oem_download_dir();
+    let path = dir.join("aether-toolbox-driver-list.txt");
+    std::fs::write(&path, text)
+        .map_err(|e| format!("Cannot write {}: {}", path.display(), e))?;
+    Ok((path, links))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -362,16 +553,12 @@ pub struct App {
     scanned: bool,
     scanning: bool,
     searching: bool,
-    installing: bool,
-    progress: f32,
-    progress_stage: String,
     filter: Filter,
     search_text: String,
     selected: Option<usize>,
     candidates: Vec<Candidate>,
     candidates_for: String,
     selected_candidate: Option<usize>,
-    restore_point: bool,
     log_lines: Vec<String>,
     log_path: std::path::PathBuf,
     system: SystemInfo,
@@ -381,6 +568,17 @@ pub struct App {
     oem_downloaded: std::collections::HashMap<String, std::path::PathBuf>,
     confirm_run: Option<String>,
     confirm_serial: bool,
+    checks: std::collections::HashMap<String, DriverCheck>,
+    checking_updates: bool,
+    check_done: usize,
+    check_total: usize,
+    check_generation: u64,
+    action_result: Option<(bool, String)>,
+    exporting: bool,
+    resolving_link: Option<String>,
+    pending_copy: Option<String>,
+    pending_select_instance: Option<String>,
+    rescan_pending: bool,
     tx: Sender<WorkerEvent>,
     rx: Receiver<WorkerEvent>,
 }
@@ -424,16 +622,12 @@ impl App {
             scanned: false,
             scanning: false,
             searching: false,
-            installing: false,
-            progress: 0.0,
-            progress_stage: String::new(),
             filter: Filter::All,
             search_text: String::new(),
             selected: None,
             candidates: Vec::new(),
             candidates_for: String::new(),
             selected_candidate: None,
-            restore_point: true,
             log_lines: Vec::new(),
             log_path: log_path(),
             system: SystemInfo::default(),
@@ -447,6 +641,17 @@ impl App {
             oem_downloaded: std::collections::HashMap::new(),
             confirm_run: None,
             confirm_serial: false,
+            checks: std::collections::HashMap::new(),
+            checking_updates: false,
+            check_done: 0,
+            check_total: 0,
+            check_generation: 0,
+            action_result: None,
+            exporting: false,
+            resolving_link: None,
+            pending_copy: None,
+            pending_select_instance: None,
+            rescan_pending: false,
             tx,
             rx,
         };
@@ -500,8 +705,10 @@ impl App {
 
     pub fn start_scan(&mut self) {
         if self.scanning {
+            self.rescan_pending = true;
             return;
         }
+        self.rescan_pending = false;
         self.scanning = true;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
@@ -511,6 +718,68 @@ impl App {
             });
             let _ = tx.send(WorkerEvent::ScanDone(result));
         });
+    }
+
+    fn update_state(&self, device: &Device) -> UpdateState {
+        self.checks.get(&device.instance_id).map(|c| c.state).unwrap_or(
+            if device.status == DeviceStatus::MissingDriver { UpdateState::Missing } else { UpdateState::NotChecked },
+        )
+    }
+
+    /// Cek otomatis semua perangkat ke katalog sesudah pindai.
+    /// Perangkat dengan hardware ID sama digabung satu pencarian,
+    /// empat pekerja paralel, yang bermasalah didahulukan.
+    fn start_update_check(&mut self) {
+        self.check_generation += 1;
+        let generation = self.check_generation;
+        self.checks.clear();
+        let mut groups: std::collections::HashMap<String, (String, Vec<String>, u8)> =
+            std::collections::HashMap::new();
+        let mut order: Vec<String> = Vec::new();
+        for device in &self.devices {
+            let Some(hwid) = device.primary_hwid() else {
+                self.checks.insert(device.instance_id.clone(), DriverCheck { state: UpdateState::Skipped, candidates: Vec::new() });
+                continue;
+            };
+            let upper = normalize_hwid(hwid);
+            if upper.starts_with("ROOT\\") || upper.starts_with("SWD\\") || upper.starts_with("ACPI\\") || upper.starts_with("UMB\\") {
+                self.checks.insert(device.instance_id.clone(), DriverCheck { state: UpdateState::Skipped, candidates: Vec::new() });
+                continue;
+            }
+            let key = hwid_variants(hwid).last().cloned().unwrap_or_else(|| upper.clone());
+            let priority: u8 = match device.status {
+                DeviceStatus::MissingDriver => 0,
+                DeviceStatus::Problem => 1,
+                DeviceStatus::Ok => match device.class.as_str() {
+                    "Display" | "Net" | "Media" | "Bluetooth" => 2,
+                    "System" | "USB" | "HDC" | "SCSIAdapter" | "NetService" => 3,
+                    _ => 4,
+                },
+            };
+            self.checks.insert(device.instance_id.clone(), DriverCheck { state: UpdateState::Checking, candidates: Vec::new() });
+            match groups.get_mut(&key) {
+                Some((_, ids, prio)) => { ids.push(device.instance_id.clone()); *prio = (*prio).min(priority); }
+                None => { order.push(key.clone()); groups.insert(key, (hwid.to_string(), vec![device.instance_id.clone()], priority)); }
+            }
+        }
+        let mut jobs: Vec<(String, Vec<String>, u8)> = order.into_iter().filter_map(|k| groups.remove(&k)).collect();
+        jobs.sort_by_key(|j| j.2);
+        self.check_total = jobs.len();
+        self.check_done = 0;
+        self.checking_updates = !jobs.is_empty();
+        self.log(format!("Automatic update check: {} unique hardware ID(s) against Microsoft Update Catalog", jobs.len()));
+        if jobs.is_empty() { return; }
+        let queue = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(jobs)));
+        for _ in 0..4 {
+            let queue = queue.clone();
+            let tx = self.tx.clone();
+            std::thread::spawn(move || loop {
+                let job = { queue.lock().unwrap().pop_front() };
+                let Some((hwid, ids, _)) = job else { break };
+                let result = catalog::search(&hwid, &mut |_| {});
+                let _ = tx.send(WorkerEvent::UpdateCheckDone { generation, instance_ids: ids, result });
+            });
+        }
     }
 
     fn start_search(&mut self) {
@@ -538,28 +807,64 @@ impl App {
         });
     }
 
-    fn start_install(&mut self) {
-        let Some(device) = self.selected.and_then(|i| self.devices.get(i)).cloned() else {
+    fn start_copy_link(&mut self, candidate: Candidate) {
+        if let Some(url) = candidate.download_url.clone() {
+            self.pending_copy = Some(url);
             return;
-        };
-        let Some(candidate) = self
-            .selected_candidate
-            .and_then(|i| self.candidates.get(i))
-            .cloned()
-        else {
+        }
+        if self.resolving_link.is_some() {
             return;
-        };
-        self.installing = true;
-        self.progress = 0.0;
-        let restore = self.restore_point;
+        }
+        self.resolving_link = Some(candidate.update_id.clone());
+        self.action_result = None;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            install::run_install(device, candidate, restore, &|event| {
-                let _ = tx.send(WorkerEvent::Install(event));
+            let result = catalog::download_links(&candidate.update_id)
+                .and_then(|files| {
+                    files
+                        .into_iter()
+                        .next()
+                        .map(|f| f.url)
+                        .ok_or_else(|| "Catalog returned no download link".to_string())
+                });
+            let _ = tx.send(WorkerEvent::LinkDone {
+                update_id: candidate.update_id.clone(),
+                result,
             });
         });
     }
 
+    fn start_export(&mut self) {
+        if self.exporting || !self.scanned {
+            return;
+        }
+        self.exporting = true;
+        self.action_result = None;
+        let mut rows: Vec<ExportRow> = self
+            .devices
+            .iter()
+            .map(|device| ExportRow {
+                device: device.clone(),
+                state: self.update_state(device),
+                candidate: self
+                    .checks
+                    .get(&device.instance_id)
+                    .and_then(|c| c.candidates.first().cloned()),
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            export_rank(a.state)
+                .cmp(&export_rank(b.state))
+                .then_with(|| a.device.name.cmp(&b.device.name))
+        });
+        let system = self.system.clone();
+        let indonesian = self.lang == Lang::Id;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = export_driver_list(&system, &rows, indonesian);
+            let _ = tx.send(WorkerEvent::ExportDone { result });
+        });
+    }
 
     fn start_oem_download(&mut self, entry: oem::OemEntry) {
         if self.oem_downloading.is_some() {
@@ -644,15 +949,23 @@ impl App {
                             self.system = system;
                             self.devices = devices;
                             self.scanned = true;
-                            self.selected = if self.devices.is_empty() {
-                                None
-                            } else {
-                                Some(0)
-                            };
+                            self.selected = self.pending_select_instance.take()
+                                .and_then(|id| self.devices.iter().position(|d| d.instance_id == id))
+                                .or(if self.devices.is_empty() { None } else { Some(0) });
                             self.candidates.clear();
                             self.selected_candidate = None;
+                            if self.rescan_pending {
+                                self.start_scan();
+                            } else {
+                                self.start_update_check();
+                            }
                         }
-                        Err(e) => self.log(format!("Scan failed: {}", e)),
+                        Err(e) => {
+                            self.log(format!("Scan failed: {}", e));
+                            if self.rescan_pending {
+                                self.start_scan();
+                            }
+                        }
                     }
                 }
                 WorkerEvent::SearchDone {
@@ -672,6 +985,48 @@ impl App {
                         }
                     }
                 }
+                WorkerEvent::UpdateCheckDone { generation, instance_ids, result } => {
+                    if generation == self.check_generation {
+                        self.check_done += 1;
+                        if self.check_done >= self.check_total { self.checking_updates = false; }
+                        for id in &instance_ids {
+                            let Some(device) = self.devices.iter().find(|d| &d.instance_id == id).cloned() else { continue };
+                            let check = match &result {
+                                Ok(rows) => {
+                                    let best = rows.first();
+                                    DriverCheck {
+                                        state: classify_update(device.status, &device.driver_version, best.map(|c| c.version.as_str())),
+                                        candidates: rows.clone(),
+                                    }
+                                }
+                                Err(_) => DriverCheck {
+                                    state: if device.status == DeviceStatus::MissingDriver { UpdateState::Missing } else { UpdateState::CheckFailed },
+                                    candidates: Vec::new(),
+                                },
+                            };
+                            if check.state == UpdateState::UpdateAvailable {
+                                if let Some(best) = check.candidates.first() {
+                                    self.log(format!("Update available: {} {} -> {}", device.name, device.driver_version, best.version));
+                                }
+                            }
+                            if self.selected.and_then(|i| self.devices.get(i)).map(|d| &d.instance_id) == Some(id) && self.candidates.is_empty() {
+                                self.candidates = check.candidates.clone();
+                                self.selected_candidate = if self.candidates.is_empty() { None } else { Some(0) };
+                                self.candidates_for = id.clone();
+                            }
+                            self.checks.insert(id.clone(), check);
+                        }
+                        if !self.checking_updates {
+                            let updates = self.devices.iter().filter(|d| self.update_state(d) == UpdateState::UpdateAvailable).count();
+                            let missing = self.devices.iter().filter(|d| self.update_state(d) == UpdateState::Missing).count();
+                            let current = self.devices.iter().filter(|d| self.update_state(d) == UpdateState::UpToDate).count();
+                            self.log(format!("Automatic update check done: {} need update, {} missing, {} up to date", updates, missing, current));
+                            if self.filter == Filter::All && (updates > 0 || missing > 0) {
+                                self.filter = Filter::Updates;
+                            }
+                        }
+                    }
+                }
                 WorkerEvent::OemDownloadDone { name, result } => {
                     self.oem_downloading = None;
                     match result {
@@ -682,20 +1037,60 @@ impl App {
                         Err(e) => self.log(format!("OEM download failed: {}", e)),
                     }
                 }
-                WorkerEvent::Install(event) => match event {
-                    InstallEvent::Log(line) => self.log(line),
-                    InstallEvent::Progress(p, stage) => {
-                        self.progress = p;
-                        self.progress_stage = stage;
-                    }
-                    InstallEvent::Done(result) => {
-                        self.installing = false;
-                        match result {
-                            Ok(msg) => self.log(format!("Install result: {}", msg)),
-                            Err(e) => self.log(format!("Install stopped: {}", e)),
+                WorkerEvent::LinkDone { update_id, result } => {
+                    self.resolving_link = None;
+                    match result {
+                        Ok(url) => {
+                            for cand in &mut self.candidates {
+                                if cand.update_id == update_id {
+                                    cand.download_url = Some(url.clone());
+                                }
+                            }
+                            for check in self.checks.values_mut() {
+                                for cand in &mut check.candidates {
+                                    if cand.update_id == update_id {
+                                        cand.download_url = Some(url.clone());
+                                    }
+                                }
+                            }
+                            self.log(format!("Official download link resolved: {}", url));
+                            self.pending_copy = Some(url);
+                        }
+                        Err(e) => {
+                            self.log(format!("Download link failed: {}", e));
+                            self.action_result = Some((false, e));
                         }
                     }
-                },
+                }
+                WorkerEvent::ExportDone { result } => {
+                    self.exporting = false;
+                    match result {
+                        Ok((path, links)) => {
+                            for cand in &mut self.candidates {
+                                if let Some(url) = links.get(&cand.update_id) {
+                                    cand.download_url = Some(url.clone());
+                                }
+                            }
+                            for check in self.checks.values_mut() {
+                                for cand in &mut check.candidates {
+                                    if let Some(url) = links.get(&cand.update_id) {
+                                        cand.download_url = Some(url.clone());
+                                    }
+                                }
+                            }
+                            let s = strings(self.lang);
+                            let message = format!("{} {}", s.export_saved, path.display());
+                            self.log(message.clone());
+                            self.action_result = Some((true, message));
+                        }
+                        Err(e) => {
+                            let s = strings(self.lang);
+                            let message = format!("{}: {}", s.export_failed, e);
+                            self.log(message.clone());
+                            self.action_result = Some((false, message));
+                        }
+                    }
+                }
             }
         }
     }
@@ -956,8 +1351,10 @@ impl App {
             .enumerate()
             .filter(|(_, d)| match self.filter {
                 Filter::All => true,
+                Filter::Updates => matches!(self.update_state(d), UpdateState::UpdateAvailable | UpdateState::Missing),
                 Filter::Problems => d.status != DeviceStatus::Ok,
-                Filter::Missing => d.status == DeviceStatus::MissingDriver,
+                Filter::Missing => self.update_state(d) == UpdateState::Missing,
+                Filter::UpToDate => self.update_state(d) == UpdateState::UpToDate,
             })
             .filter(|(_, d)| {
                 query.is_empty()
@@ -965,7 +1362,29 @@ impl App {
                     || d.class.to_lowercase().contains(&query)
             })
             .map(|(i, _)| i)
-            .collect()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+    }
+
+    fn sorted_visible(&self) -> Vec<usize> {
+        let mut visible = self.visible_devices();
+        let rank = |state: UpdateState| match state {
+            UpdateState::UpdateAvailable => 0,
+            UpdateState::Missing => 1,
+            UpdateState::Checking => 2,
+            UpdateState::CheckFailed => 3,
+            UpdateState::NoCatalog => 4,
+            UpdateState::NotChecked => 5,
+            UpdateState::Skipped => 6,
+            UpdateState::UpToDate => 7,
+        };
+        visible.sort_by(|a, b| {
+            rank(self.update_state(&self.devices[*a]))
+                .cmp(&rank(self.update_state(&self.devices[*b])))
+                .then_with(|| self.devices[*a].name.cmp(&self.devices[*b].name))
+        });
+        visible
     }
 }
 
@@ -993,7 +1412,11 @@ impl App {
     pub fn scanning(&self) -> bool { self.scanning }
     pub fn ui(&mut self, ctx: &egui::Context) {
         self.poll_events();
-        if self.scanning || self.searching || self.installing {
+        if let Some(url) = self.pending_copy.take() {
+            ctx.copy_text(url);
+            self.action_result = Some((true, strings(self.lang).link_copied.to_string()));
+        }
+        if self.scanning || self.searching || self.checking_updates || self.exporting || self.resolving_link.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
         terapkan_tema(ctx, self.terang);
@@ -1032,14 +1455,31 @@ impl App {
                     );
                     ui.label(
                         egui::RichText::new(if self.lang == Lang::En {
-                            "Pairs with Recommended Half and Full in Unbloat: Windows Update skips drivers, you install them here."
+                            "Driver list and official Microsoft Update Catalog links. Export the list as text."
                         } else {
-                            "Berpasangan dengan Rekomendasi Half dan Full di Unbloat: Windows Update melewati driver, kamu memasangnya di sini."
+                            "Daftar driver dan tautan resmi Microsoft Update Catalog. Ekspor daftar sebagai teks."
                         })
                         .size(12.5)
                         .color(palet.teks_redup),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let export_label = if self.exporting { s.exporting } else { s.export_text };
+                        let export_button = egui::Button::new(
+                            egui::RichText::new(export_label).size(14.5).color(palet.teks),
+                        )
+                        .fill(palet.kontrol)
+                        .stroke(egui::Stroke::new(1.0_f32, palet.garis))
+                        .corner_radius(2.0)
+                        .min_size(egui::vec2(150.0, 42.0));
+                        if ui
+                            .add_enabled(
+                                self.scanned && !self.exporting && !self.scanning && !self.checking_updates,
+                                export_button,
+                            )
+                            .clicked()
+                        {
+                            self.start_export();
+                        }
                         let scan_label = if self.scanning { s.scanning } else { s.scan };
                         let (rect, resp) = ui.allocate_exact_size(
                             egui::vec2(196.0, 42.0),
@@ -1169,6 +1609,26 @@ impl App {
                     }
                 });
                 ui.add_space(6.0);
+                if let Some((ok, message)) = self.action_result.clone() {
+                    let color = if ok { HIJAU } else { MERAH };
+                    egui::Frame::new()
+                        .fill(palet.kartu)
+                        .stroke(egui::Stroke::new(1.5_f32, color))
+                        .corner_radius(2.0)
+                        .inner_margin(egui::Margin::symmetric(14, 10))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(if ok { s.action_success } else { s.action_failed }).size(13.0).strong().color(color));
+                                ui.label(egui::RichText::new(&message).size(13.5).color(palet.teks));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.small_button(s.dismiss).clicked() {
+                                        self.action_result = None;
+                                    }
+                                });
+                            });
+                        });
+                    ui.add_space(6.0);
+                }
                 if self.view == View::Oem {
                     self.oem_view(ui, palet, s);
                     return;
@@ -1192,24 +1652,28 @@ impl App {
                                     .iter()
                                     .filter(|d| d.status != DeviceStatus::Ok)
                                     .count();
+                                let updates = self.devices.iter().filter(|d| self.update_state(d) == UpdateState::UpdateAvailable).count();
+                                let missing = self.devices.iter().filter(|d| self.update_state(d) == UpdateState::Missing).count();
+                                let current = self.devices.iter().filter(|d| self.update_state(d) == UpdateState::UpToDate).count();
                                 ui.label(
-                                    egui::RichText::new(format!(
-                                        "{} {} \u{00b7} {} {}",
-                                        self.devices.len(),
-                                        s.summary,
-                                        problems,
-                                        s.filter_problems.to_lowercase()
-                                    ))
+                                    egui::RichText::new(if self.checking_updates {
+                                        format!("{} {}/{}", s.checking_updates, self.check_done, self.check_total)
+                                    } else {
+                                        format!("{} {} \u{00b7} {} {} \u{00b7} {} {} \u{00b7} {} {}", self.devices.len(), s.summary, updates, s.filter_updates.to_lowercase(), missing, s.filter_missing.to_lowercase(), current, s.filter_uptodate.to_lowercase())
+                                    })
                                     .size(12.5)
-                                    .color(palet.teks_redup),
+                                    .color(if updates > 0 { KUNING } else { palet.teks_redup }),
                                 );
+                                let _ = problems;
                             }
                         });
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             for (filter, label) in [
                                 (Filter::All, s.filter_all),
-                                (Filter::Problems, s.filter_problems),
+                                (Filter::Updates, s.filter_updates),
                                 (Filter::Missing, s.filter_missing),
+                                (Filter::Problems, s.filter_problems),
+                                (Filter::UpToDate, s.filter_uptodate),
                             ] {
                                 let selected = self.filter == filter;
                                 let text = egui::RichText::new(label).size(13.5).color(
@@ -1247,7 +1711,7 @@ impl App {
                                     );
                                     return;
                                 }
-                                let visible = self.visible_devices();
+                                let visible = self.sorted_visible();
                                 if visible.is_empty() {
                                     ui.label(
                                         egui::RichText::new(s.no_devices)
@@ -1279,16 +1743,18 @@ impl App {
                                         egui::StrokeKind::Inside,
                                     );
                                     let (status_text, status_color, ikon) =
-                                        match device.status {
-                                            DeviceStatus::Ok => {
-                                                (s.status_ok, HIJAU, Ikon::Centang)
-                                            }
-                                            DeviceStatus::Problem => {
-                                                (s.status_problem, KUNING, Ikon::Peringatan)
-                                            }
-                                            DeviceStatus::MissingDriver => {
-                                                (s.status_missing, MERAH, Ikon::Peringatan)
-                                            }
+                                        match self.update_state(device) {
+                                            UpdateState::UpdateAvailable => (s.update_available, KUNING, Ikon::Peringatan),
+                                            UpdateState::Missing => (s.status_missing, MERAH, Ikon::Peringatan),
+                                            UpdateState::UpToDate => (s.up_to_date, HIJAU, Ikon::Centang),
+                                            UpdateState::Checking => (s.checking_updates, palet.teks_redup, Ikon::Pindai),
+                                            UpdateState::NoCatalog => (s.no_catalog, palet.teks_redup, Ikon::Centang),
+                                            UpdateState::CheckFailed => (s.check_failed, MERAH, Ikon::Peringatan),
+                                            _ => match device.status {
+                                                DeviceStatus::Ok => (s.status_ok, HIJAU, Ikon::Centang),
+                                                DeviceStatus::Problem => (s.status_problem, KUNING, Ikon::Peringatan),
+                                                DeviceStatus::MissingDriver => (s.status_missing, MERAH, Ikon::Peringatan),
+                                            },
                                         };
                                     let icon_rect = egui::Rect::from_center_size(
                                         egui::pos2(rect.left() + 24.0, rect.center().y),
@@ -1306,6 +1772,17 @@ impl App {
                                         ),
                                         palet.teks,
                                     );
+                                    let available = self.checks.get(&device.instance_id)
+                                        .and_then(|c| c.candidates.first())
+                                        .map(|c| c.version.clone())
+                                        .unwrap_or_default();
+                                    let version_text = if self.update_state(device) == UpdateState::UpdateAvailable && !available.is_empty() {
+                                        format!("{} -> {}", device.driver_version, available)
+                                    } else if device.driver_version.is_empty() {
+                                        s.none_label.to_string()
+                                    } else {
+                                        device.driver_version.clone()
+                                    };
                                     let sub = format!(
                                         "{} \u{00b7} {} \u{00b7} {}",
                                         if device.class.is_empty() {
@@ -1314,11 +1791,7 @@ impl App {
                                             &device.class
                                         },
                                         status_text,
-                                        if device.driver_version.is_empty() {
-                                            s.none_label.to_string()
-                                        } else {
-                                            device.driver_version.clone()
-                                        }
+                                        version_text
                                     );
                                     ui.painter().text(
                                         egui::pos2(rect.left() + 44.0, rect.top() + 40.0),
@@ -1329,9 +1802,10 @@ impl App {
                                     );
                                     if resp.clicked() && self.selected != Some(index) {
                                         self.selected = Some(index);
-                                        self.candidates.clear();
-                                        self.selected_candidate = None;
-                                        self.candidates_for.clear();
+                                        let id = self.devices[index].instance_id.clone();
+                                        self.candidates = self.checks.get(&id).map(|c| c.candidates.clone()).unwrap_or_default();
+                                        self.selected_candidate = if self.candidates.is_empty() { None } else { Some(0) };
+                                        self.candidates_for = if self.candidates.is_empty() { String::new() } else { id };
                                     }
                                     ui.add_space(6.0);
                                 }
@@ -1393,6 +1867,31 @@ impl App {
                                 &device.driver_provider
                             },
                         ));
+                        ui.label(format!(
+                            "{}: {}    {}: {}",
+                            s.inf_label,
+                            if device.inf_name.is_empty() { kosong } else { &device.inf_name },
+                            s.class_label,
+                            if device.class.is_empty() { kosong } else { &device.class },
+                        ));
+                        {
+                            let state = self.update_state(&device);
+                            let available = self.checks.get(&device.instance_id)
+                                .and_then(|c| c.candidates.first())
+                                .map(|c| format!("{} ({})", c.version, c.date))
+                                .unwrap_or_else(|| kosong.to_string());
+                            let (label, color) = match state {
+                                UpdateState::UpdateAvailable => (s.update_available, KUNING),
+                                UpdateState::Missing => (s.status_missing, MERAH),
+                                UpdateState::UpToDate => (s.up_to_date, HIJAU),
+                                UpdateState::Checking => (s.checking_updates, palet.teks_redup),
+                                UpdateState::NoCatalog => (s.no_catalog, palet.teks_redup),
+                                UpdateState::CheckFailed => (s.check_failed, MERAH),
+                                _ => (s.not_checked, palet.teks_redup),
+                            };
+                            ui.label(egui::RichText::new(format!("{} \u{00b7} {}: {} \u{00b7} {}: {}", label, s.installed_label, if device.driver_version.is_empty() { kosong } else { &device.driver_version }, s.available_label, available)).size(13.5).strong().color(color));
+                            ui.label(egui::RichText::new(s.auto_check_note).size(12.5).color(palet.teks_redup));
+                        }
                         ui.label(
                             egui::RichText::new(s.hardware_id)
                                 .size(12.0)
@@ -1423,7 +1922,7 @@ impl App {
                             .corner_radius(2.0)
                             .min_size(egui::vec2(220.0, 40.0));
                             if ui
-                                .add_enabled(!self.searching && !self.installing, button)
+                                .add_enabled(!self.searching, button)
                                 .clicked()
                             {
                                 self.start_search();
@@ -1441,7 +1940,7 @@ impl App {
                                 .family(egui::FontFamily::Monospace)
                                 .color(palet.teks_redup),
                         );
-                        let cand_height = (ui.available_height() - 150.0).max(120.0);
+                        let cand_height = (ui.available_height() - 150.0).max(100.0);
                         egui::ScrollArea::vertical()
                             .id_salt("kandidat")
                             .max_height(cand_height)
@@ -1554,53 +2053,74 @@ impl App {
                                 }
                             });
                         ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            let (rect, _) = ui
-                                .allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
-                            gambar_ikon(ui.painter(), rect, Ikon::Perisai, warna_ikon);
-                            ui.checkbox(&mut self.restore_point, s.restore_point);
-                        });
-                        if self.installing {
-                            let stage = match self.progress_stage.as_str() {
-                                "links" => s.progress_links,
-                                "download" => s.progress_download,
-                                "extract" => s.progress_extract,
-                                "restore" => s.progress_restore,
-                                "install" => s.progress_install,
-                                "done" => s.progress_done,
-                                _ => s.installing,
-                            };
-                            ui.add(
-                                egui::ProgressBar::new(self.progress)
-                                    .desired_width(420.0)
-                                    .text(format!(
-                                        "{} {}%",
-                                        stage,
-                                        (self.progress * 100.0) as u32
-                                    )),
-                            );
-                        } else {
-                            let button = egui::Button::new(
-                                egui::RichText::new(s.install_selected)
-                                    .size(15.0)
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(AKSI_UTAMA)
-                            .corner_radius(2.0)
-                            .min_size(egui::vec2(300.0, 44.0));
-                            let enabled = self.selected_candidate.is_some();
-                            if ui.add_enabled(enabled, button).clicked() {
-                                self.start_install();
+                        ui.label(
+                            egui::RichText::new(s.download_link)
+                                .size(12.0)
+                                .family(egui::FontFamily::Monospace)
+                                .color(palet.teks_redup),
+                        );
+                        if let Some(candidate) = self
+                            .selected_candidate
+                            .and_then(|i| self.candidates.get(i))
+                            .cloned()
+                        {
+                            if let Some(url) = candidate.download_url.clone() {
+                                ui.label(
+                                    egui::RichText::new(truncate(&url, 86))
+                                        .size(12.0)
+                                        .family(egui::FontFamily::Monospace)
+                                        .color(palet.teks),
+                                );
+                                ui.horizontal(|ui| {
+                                    let copy_button = egui::Button::new(
+                                        egui::RichText::new(s.copy_link)
+                                            .size(14.5)
+                                            .color(egui::Color32::WHITE),
+                                    )
+                                    .fill(AKSI_UTAMA)
+                                    .corner_radius(2.0)
+                                    .min_size(egui::vec2(240.0, 42.0));
+                                    if ui.add(copy_button).clicked() {
+                                        self.pending_copy = Some(url.clone());
+                                    }
+                                    let open_button = egui::Button::new(s.open_link)
+                                        .fill(palet.kontrol)
+                                        .stroke(egui::Stroke::new(1.0_f32, palet.garis))
+                                        .corner_radius(2.0)
+                                        .min_size(egui::vec2(140.0, 42.0));
+                                    if ui.add(open_button).clicked() {
+                                        self.open_url(&url);
+                                    }
+                                });
+                            } else {
+                                let resolving =
+                                    self.resolving_link.as_deref() == Some(candidate.update_id.as_str());
+                                let label = if resolving { s.getting_link } else { s.copy_link };
+                                let button = egui::Button::new(
+                                    egui::RichText::new(label)
+                                        .size(14.5)
+                                        .color(egui::Color32::WHITE),
+                                )
+                                .fill(AKSI_UTAMA)
+                                .corner_radius(2.0)
+                                .min_size(egui::vec2(240.0, 42.0));
+                                if ui
+                                    .add_enabled(self.resolving_link.is_none(), button)
+                                    .clicked()
+                                {
+                                    self.start_copy_link(candidate);
+                                }
                             }
                         }
                         ui.label(
-                            egui::RichText::new(s.rollback_note)
+                            egui::RichText::new(s.manual_note)
                                 .size(12.0)
                                 .color(palet.teks_redup),
                         );
                     });
                 });
             });
+
     }
 }
 
@@ -1620,3 +2140,50 @@ fn truncate(text: &str, max_chars: usize) -> String {
     }
 }
 
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    #[test]
+    fn export_text_berisi_status_versi_dan_link() {
+        let device = Device {
+            name: "Realtek Audio Effects Component".into(),
+            class: "SoftwareComponent".into(),
+            status: DeviceStatus::Ok,
+            problem_code: 0,
+            instance_id: "SWD\\X".into(),
+            hardware_ids: vec!["SWC\\VEN_10EC&AID_0001".into()],
+            compatible_ids: vec![],
+            driver_version: "11.0.6000.1062".into(),
+            driver_date: "2022-07-26".into(),
+            driver_provider: "Realtek".into(),
+            inf_name: "oem78.inf".into(),
+        };
+        let candidate = Candidate {
+            update_id: "771acc0f-5f8d-41b9-bf45-30b9a89876eb".into(),
+            title: "Realtek - SoftwareComponent - 12.0.6000.1905".into(),
+            products: "Windows 10".into(),
+            classification: "Drivers".into(),
+            date: "7/9/2025".into(),
+            version: "12.0.6000.1905".into(),
+            size_bytes: 4276881,
+            download_url: None,
+        };
+        let rows = vec![ExportRow {
+            device,
+            state: UpdateState::UpdateAvailable,
+            candidate: Some(candidate),
+        }];
+        let mut links = std::collections::HashMap::new();
+        links.insert(
+            "771acc0f-5f8d-41b9-bf45-30b9a89876eb".to_string(),
+            "https://catalog.s.download.windowsupdate.com/example.cab".to_string(),
+        );
+        let text = build_export_text(&SystemInfo::default(), &rows, &links, false);
+        assert!(text.contains("[Update available] Realtek Audio Effects Component"));
+        assert!(text.contains("Installed: 11.0.6000.1062"));
+        assert!(text.contains("Candidate: 12.0.6000.1905"));
+        assert!(text.contains("Download link: https://catalog.s.download.windowsupdate.com/example.cab"));
+    }
+}

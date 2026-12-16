@@ -44,6 +44,7 @@ $hasil = foreach ($d in Get-CimInstance Win32_PnPEntity) {
         ProblemCode    = [int]$d.ConfigManagerErrorCode
         InstanceId     = [string]$d.DeviceID
         HardwareIDs    = @($d.HardwareID | Where-Object { $_ })
+        CompatibleIDs  = @($d.CompatibleID | Where-Object { $_ })
         DriverVersion  = if ($drv) { [string]$drv.DriverVersion } else { '' }
         DriverDate     = $tanggal
         DriverProvider = if ($drv) { [string]$drv.DriverProviderName } else { '' }
@@ -119,6 +120,7 @@ fn demo_devices() -> Vec<Device> {
         problem_code: code,
         instance_id: hwid.to_string(),
         hardware_ids: vec![hwid.to_string()],
+        compatible_ids: Vec::new(),
         driver_version: version.to_string(),
         driver_date: "2025-11-20".to_string(),
         driver_provider: provider.to_string(),

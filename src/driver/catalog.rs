@@ -3,10 +3,8 @@
 //! hardware ID, baca baris hasil, lalu minta tautan unduhan
 //! resmi lewat alur DownloadDialog yang sama dengan situsnya.
 //!
-//! Jalur ini sengaja tidak memakai Windows Update, jadi blokir
-//! driver dari Unbloat tidak tersentuh. Kebijakan itu hanya
-//! menutup pengiriman driver lewat Windows Update, pemasangan
-//! manual tetap diizinkan Windows.
+//! Modul Driver hanya menampilkan daftar dan tautan resmi.
+//! Aplikasi tidak mengunduh atau memasang paket driver.
 
 use crate::driver::model::{catalog_date_key, compare_versions, hwid_variants};
 use std::cmp::Ordering;
@@ -24,6 +22,7 @@ pub struct Candidate {
     pub date: String,
     pub version: String,
     pub size_bytes: u64,
+    pub download_url: Option<String>,
 }
 
 impl Candidate {
@@ -248,6 +247,7 @@ pub fn parse_search_html(html: &str) -> Vec<Candidate> {
             date: cell_text(row, &update_id, 4),
             version: cell_text(row, &update_id, 5),
             size_bytes,
+            download_url: None,
             update_id,
         });
     }
@@ -321,6 +321,7 @@ mod tests {
             date: date.into(),
             version: version.into(),
             size_bytes: 1,
+            download_url: None,
         };
         let mut rows = vec![
             mk("Windows 11 Client", "7/28/2026", "32.0.16.1091"),
