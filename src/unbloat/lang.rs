@@ -350,7 +350,13 @@ mod tests {
         // lain yang mengunci teks Indonesia tidak balapan.
         assert!(!english());
         assert_eq!(t("Remove", "Hapus"), "Hapus");
-        for id in ["microsoft-edge", "webview2", "diagtrack", "dosvc", "numlock"] {
+        for id in [
+            "microsoft-edge",
+            "webview2",
+            "diagtrack",
+            "dosvc",
+            "numlock",
+        ] {
             let (nama, desc) = katalog_english(id).unwrap();
             assert!(!nama.is_empty() && !desc.is_empty());
         }

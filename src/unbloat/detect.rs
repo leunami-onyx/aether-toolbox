@@ -24,7 +24,9 @@ impl AppGroup {
         match self {
             AppGroup::Bloat => crate::unbloat::lang::t("Known bloat", "Dikenal sebagai bloat"),
             AppGroup::Pengguna => crate::unbloat::lang::t("Your apps", "Aplikasi kamu"),
-            AppGroup::Sistem => crate::unbloat::lang::t("System component, caution", "Komponen sistem, hati-hati"),
+            AppGroup::Sistem => {
+                crate::unbloat::lang::t("System component, caution", "Komponen sistem, hati-hati")
+            }
         }
     }
     fn urutan(self) -> u8 {
@@ -219,8 +221,16 @@ pub fn parse_detected(output: &str) -> Vec<DetectedApp> {
         let size_kb = kolom[2].trim().parse::<u64>().ok().filter(|n| *n > 0);
         let icon_path = bersihkan_icon_path(kolom[3]);
         let install_location = {
-            let t = kolom[4].trim().trim_matches('"').trim().trim_end_matches('\\');
-            if t.is_empty() { None } else { Some(t.to_string()) }
+            let t = kolom[4]
+                .trim()
+                .trim_matches('"')
+                .trim()
+                .trim_end_matches('\\');
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
         };
         let uninstall = kolom[6..].join("\t");
         let Some(cmd) = build_uninstall_command(kolom[5], &uninstall) else {
@@ -375,7 +385,10 @@ mod tests {
     fn klasifikasi_lebar_dan_ukuran() {
         assert_eq!(classify_wide("Spotify").0, AppGroup::Bloat);
         assert_eq!(classify_wide("Visual Studio Code").0, AppGroup::Pengguna);
-        assert_eq!(classify_wide("Microsoft .NET Runtime 8.0").0, AppGroup::Sistem);
+        assert_eq!(
+            classify_wide("Microsoft .NET Runtime 8.0").0,
+            AppGroup::Sistem
+        );
         assert_eq!(classify_wide("Realtek Audio Driver").0, AppGroup::Sistem);
         assert_eq!(format_size(512), "512 KB");
         assert_eq!(format_size(512000), "500 MB");

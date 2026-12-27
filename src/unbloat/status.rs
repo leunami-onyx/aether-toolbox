@@ -29,8 +29,12 @@ impl ItemStatus {
         match self {
             ItemStatus::Sudah => crate::unbloat::lang::t("Already debloated", "Sudah didebloat"),
             ItemStatus::Belum => crate::unbloat::lang::t("Not debloated yet", "Belum didebloat"),
-            ItemStatus::TidakTerpasang => crate::unbloat::lang::t("Not installed", "Tidak terpasang"),
-            ItemStatus::TidakDiketahui => crate::unbloat::lang::t("Status unknown", "Status tidak diketahui"),
+            ItemStatus::TidakTerpasang => {
+                crate::unbloat::lang::t("Not installed", "Tidak terpasang")
+            }
+            ItemStatus::TidakDiketahui => {
+                crate::unbloat::lang::t("Status unknown", "Status tidak diketahui")
+            }
         }
     }
     /// Sudah bersih, tidak perlu dipilih lagi.
@@ -267,9 +271,11 @@ fn cek_registry(checks: &[RegCheck], state: &SystemState) -> Hasil {
         let cocok = match (&cek.target, isi) {
             (RegTarget::Ada, Some(_)) => true,
             (RegTarget::Ada, None) => false,
-            (RegTarget::Dword(target), Some(teks)) => {
-                teks.trim().parse::<u32>().map(|n| n == *target).unwrap_or(false)
-            }
+            (RegTarget::Dword(target), Some(teks)) => teks
+                .trim()
+                .parse::<u32>()
+                .map(|n| n == *target)
+                .unwrap_or(false),
             (RegTarget::Sz(target), Some(teks)) => teks.trim() == target.as_str(),
             (_, None) => false,
         };
@@ -379,6 +385,10 @@ pub fn registry_pairs() -> Vec<(String, String)> {
             pairs.push(pasangan);
         }
     }
+    pairs.push((
+        r"HKLM\SOFTWARE\Policies\Microsoft\WindowsStore".to_string(),
+        "AutoDownload".to_string(),
+    ));
     for value in ["NoAutoUpdate", "AUOptions"] {
         let pasangan = (
             r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU".to_string(),
@@ -416,29 +426,45 @@ pub fn driver_diblokir(state: &SystemState) -> bool {
 pub fn detect_update_mode(state: &SystemState) -> Option<UpdateMode> {
     let services = state.services.as_ref()?;
     let mode_layanan = |nama: &str| services.get(nama).map(|s| s.as_str());
-    let reg = |value: &str| -> Option<Option<u32>> {
+    let reg = |key: &str, value: &str| -> Option<Option<u32>> {
         let daftar = state.registry.as_ref()?;
-        let kunci = (
-            r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU".to_string(),
-            value.to_string(),
-        );
+        let kunci = (key.to_string(), value.to_string());
         match daftar.get(&kunci) {
             Some(Some(teks)) => Some(teks.trim().parse().ok()),
             Some(None) => Some(None),
             None => None,
         }
     };
-    let no_auto = reg("NoAutoUpdate")?;
-    let au_options = reg("AUOptions")?;
+    let au_key = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU";
+    let no_auto = reg(au_key, "NoAutoUpdate")?;
+    let au_options = reg(au_key, "AUOptions")?;
+    // Pasangan Store mungkin belum ada di snapshot lama; anggap
+    // tidak terpasang, deteksi mode lain tetap jalan.
+    let store_auto = reg(
+        r"HKLM\SOFTWARE\Policies\Microsoft\WindowsStore",
+        "AutoDownload",
+    )
+    .unwrap_or(None);
     let pin = pin_upgrade_aktif(state);
     let driver = driver_diblokir(state);
     let wua_mati = mode_layanan("wuauserv") == Some("disabled");
     if wua_mati && no_auto == Some(1) {
         return Some(UpdateMode::FullyOff);
     }
-    // Kebijakan AU lain atau layanan mati tanpa NoAutoUpdate:
-    // bukan salah satu mode kita.
-    if wua_mati || no_auto.is_some() || au_options.is_some() {
+    // Tanpa Update Otomatis: layanan hidup, NoAutoUpdate=1,
+    // pin upgrade + blokir driver, Store AutoDownload=2.
+    if !wua_mati
+        && no_auto == Some(1)
+        && au_options.is_none()
+        && pin
+        && driver
+        && store_auto == Some(2)
+    {
+        return Some(UpdateMode::NoAutoUpdate);
+    }
+    // Kebijakan AU/Store lain atau layanan mati tanpa
+    // NoAutoUpdate: bukan salah satu mode kita.
+    if wua_mati || no_auto.is_some() || au_options.is_some() || store_auto.is_some() {
         return None;
     }
     match (pin, driver) {
@@ -515,9 +541,7 @@ pub fn parse_registry(teks: &str) -> HashMap<(String, String), Option<String>> {
     let mut hasil = HashMap::new();
     for baris in teks.lines() {
         let mut kolom = baris.splitn(3, '\t');
-        let (Some(key), Some(value), Some(isi)) =
-            (kolom.next(), kolom.next(), kolom.next())
-        else {
+        let (Some(key), Some(value), Some(isi)) = (kolom.next(), kolom.next(), kolom.next()) else {
             continue;
         };
         let isi = if isi == "<missing>" {
@@ -550,7 +574,13 @@ fn jalankan_powershell(script: &str) -> Option<String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let out = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .ok()?;
@@ -633,9 +663,9 @@ pub fn scan_system(pindai_pihak_ketiga: bool) -> ScanResult {
                                 .to_string(),
                         );
                     }
-                    None => state
-                        .notes
-                        .push("Pemindaian AppX gagal, status aplikasi tidak diketahui.".to_string()),
+                    None => state.notes.push(
+                        "Pemindaian AppX gagal, status aplikasi tidak diketahui.".to_string(),
+                    ),
                 }
             }
         }
@@ -743,7 +773,10 @@ mod tests {
     #[test]
     fn parse_perintah_katalog() {
         let candy = detect_spec(&aksi("candy-crush"));
-        assert_eq!(candy.appx_patterns, vec!["king.com.CandyCrushSaga".to_string()]);
+        assert_eq!(
+            candy.appx_patterns,
+            vec!["king.com.CandyCrushSaga".to_string()]
+        );
 
         let sysmain = detect_spec(&aksi("sysmain"));
         assert_eq!(sysmain.services, vec!["SysMain".to_string()]);
@@ -773,7 +806,8 @@ mod tests {
 
     #[test]
     fn parse_layanan_dan_registry() {
-        let layanan = parse_services("SysMain\tDisabled\tStopped\nwuauserv\tManual\tStopped\nBarisRusak\n");
+        let layanan =
+            parse_services("SysMain\tDisabled\tStopped\nwuauserv\tManual\tStopped\nBarisRusak\n");
         assert_eq!(layanan.get("sysmain").unwrap(), "disabled");
         assert_eq!(layanan.get("wuauserv").unwrap(), "manual");
         assert_eq!(layanan.len(), 2);
@@ -838,23 +872,41 @@ mod tests {
         // Tidak terpasang tapi masih provisioned.
         assert_eq!(classify(&aksi("bing-weather"), &state), ItemStatus::Belum);
         // Tidak ada sama sekali.
-        assert_eq!(classify(&aksi("clipchamp"), &state), ItemStatus::TidakTerpasang);
+        assert_eq!(
+            classify(&aksi("clipchamp"), &state),
+            ItemStatus::TidakTerpasang
+        );
         // Layanan sudah nonaktif.
         assert_eq!(classify(&aksi("sysmain"), &state), ItemStatus::Sudah);
         // Layanan masih jalan.
         assert_eq!(classify(&aksi("diagtrack"), &state), ItemStatus::Belum);
         // Registry sudah sesuai target.
-        assert_eq!(classify(&aksi("show-extensions"), &state), ItemStatus::Sudah);
+        assert_eq!(
+            classify(&aksi("show-extensions"), &state),
+            ItemStatus::Sudah
+        );
         // Registry belum dipindai untuk aksi ini.
-        assert_eq!(classify(&aksi("advertising-id"), &state), ItemStatus::TidakDiketahui);
+        assert_eq!(
+            classify(&aksi("advertising-id"), &state),
+            ItemStatus::TidakDiketahui
+        );
     }
 
     #[test]
     fn klasifikasi_tanpa_data_tidak_diketahui() {
         let state = SystemState::default();
-        assert_eq!(classify(&aksi("candy-crush"), &state), ItemStatus::TidakDiketahui);
-        assert_eq!(classify(&aksi("sysmain"), &state), ItemStatus::TidakDiketahui);
-        assert_eq!(classify(&aksi("show-extensions"), &state), ItemStatus::TidakDiketahui);
+        assert_eq!(
+            classify(&aksi("candy-crush"), &state),
+            ItemStatus::TidakDiketahui
+        );
+        assert_eq!(
+            classify(&aksi("sysmain"), &state),
+            ItemStatus::TidakDiketahui
+        );
+        assert_eq!(
+            classify(&aksi("show-extensions"), &state),
+            ItemStatus::TidakDiketahui
+        );
     }
 
     #[test]
@@ -913,7 +965,10 @@ mod tests {
                 pin.map(|v| v.to_string()),
             );
             reg.insert(
-                (wu.to_string(), "ExcludeWUDriversInQualityUpdate".to_string()),
+                (
+                    wu.to_string(),
+                    "ExcludeWUDriversInQualityUpdate".to_string(),
+                ),
                 driver.map(|v| v.to_string()),
             );
             st.registry = Some(reg);
@@ -934,6 +989,31 @@ mod tests {
         // Pin tanpa blokir driver dan AUOptions manual: kustom.
         assert_eq!(detect_update_mode(&buat(Some("1"), None, None)), None);
         assert_eq!(detect_update_mode(&buat(None, None, Some("3"))), None);
+        // Tanpa Update Otomatis terdeteksi persis, dan kombinasi
+        // setengah jadi tetap kustom.
+        let mut noauto = buat(Some("1"), Some("1"), None);
+        if let Some(reg) = noauto.registry.as_mut() {
+            reg.insert(
+                (au.to_string(), "NoAutoUpdate".to_string()),
+                Some("1".to_string()),
+            );
+            reg.insert(
+                (
+                    r"HKLM\SOFTWARE\Policies\Microsoft\WindowsStore".to_string(),
+                    "AutoDownload".to_string(),
+                ),
+                Some("2".to_string()),
+            );
+        }
+        assert_eq!(detect_update_mode(&noauto), Some(UpdateMode::NoAutoUpdate));
+        let mut setengah = buat(Some("1"), Some("1"), None);
+        if let Some(reg) = setengah.registry.as_mut() {
+            reg.insert(
+                (au.to_string(), "NoAutoUpdate".to_string()),
+                Some("1".to_string()),
+            );
+        }
+        assert_eq!(detect_update_mode(&setengah), None);
         assert!(pin_upgrade_aktif(&buat(Some("1"), Some("1"), None)));
         assert!(driver_diblokir(&buat(None, Some("1"), None)));
         assert_eq!(detect_update_mode(&SystemState::default()), None);

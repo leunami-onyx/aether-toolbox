@@ -10,7 +10,7 @@ fn main() {
         res.set("ProductName", "Aether Toolbox");
         res.set(
             "FileDescription",
-            "Aether Toolbox: Unbloat, Driver, OEM Apps, Device Info. Aether Studio by Imanuel",
+            "Aether Toolbox: Unbloat, Driver, Cleanup, OEM Apps, Device Info. Aether Studio by Imanuel",
         );
         res.set("LegalCopyright", "\u{00a9} 2026 leunami-onyx");
         res.set("OriginalFilename", "aether-toolbox.exe");

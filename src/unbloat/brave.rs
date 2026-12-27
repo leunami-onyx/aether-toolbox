@@ -79,7 +79,13 @@ fn download_via_powershell<F: FnMut(BraveEvent)>(report: &mut F) {
         path.display()
     );
     let hasil = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &script,
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .output();
     match hasil {
@@ -92,7 +98,8 @@ fn download_via_powershell<F: FnMut(BraveEvent)>(report: &mut F) {
                 .unwrap_or(false);
             if ukuran == 0 || !mz_ok {
                 report(BraveEvent::Failed(
-                    "File hasil download cadangan bukan installer yang valid. Coba lagi.".to_string(),
+                    "File hasil download cadangan bukan installer yang valid. Coba lagi."
+                        .to_string(),
                 ));
                 return;
             }
@@ -126,11 +133,7 @@ fn download_langsung<F: FnMut(BraveEvent)>(mut report: F) {
         .try_proxy_from_env(true)
         .timeout_connect(std::time::Duration::from_secs(30))
         .build();
-    let response = match agent
-        .get(BRAVE_URL)
-        .set("User-Agent", "Unbloat/0.1")
-        .call()
-    {
+    let response = match agent.get(BRAVE_URL).set("User-Agent", "Unbloat/0.1").call() {
         Ok(r) => r,
         Err(e) => {
             report(BraveEvent::Failed(format!(

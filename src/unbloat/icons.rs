@@ -150,12 +150,7 @@ fn ekstrak_windows(permintaan: &[IconRequest], dir: &std::path::Path) {
         return;
     }
     let _ = std::process::Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-        ])
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(&berkas_skrip)
         .creation_flags(CREATE_NO_WINDOW)
         .output();

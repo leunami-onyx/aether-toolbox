@@ -4,8 +4,11 @@
 //! Aplikasi OEM, dan Info Perangkat. Kode modul dipakai ulang
 //! dari Unbloat v0.3.4 dan Aether Driver v0.1.0.
 
+mod cleanup;
 mod driver;
+mod installer;
 mod unbloat;
+mod winframe;
 
 use driver::model::{mask_serial, serial_label, DeviceStatus};
 use eframe::egui;
@@ -46,7 +49,7 @@ fn simpan_prefs(terang: bool, english: bool) {
     );
 }
 
-fn append_log(line: &str) {
+pub(crate) fn append_log(line: &str) {
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
@@ -138,11 +141,23 @@ fn style_tema(palet: Palet, terang: bool) -> egui::Style {
     style.spacing.indent = 20.0;
     use egui::{FontFamily, FontId, TextStyle};
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(27.0, FontFamily::Proportional)),
+        (
+            TextStyle::Heading,
+            FontId::new(27.0, FontFamily::Proportional),
+        ),
         (TextStyle::Body, FontId::new(15.0, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(15.0, FontFamily::Proportional)),
-        (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
-        (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
+        (
+            TextStyle::Button,
+            FontId::new(15.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Small,
+            FontId::new(12.5, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(13.0, FontFamily::Monospace),
+        ),
     ]
     .into();
     style.visuals = visuals_tema(palet, terang);
@@ -296,6 +311,7 @@ fn gambar_ikon(painter: &egui::Painter, rect: egui::Rect, ikon: Ikon, warna: egu
 enum Modul {
     Unbloat,
     Driver,
+    Cleanup,
     Oem,
     Info,
     About,
@@ -307,6 +323,7 @@ struct ToolboxApp {
     english: bool,
     unbloat: unbloat::UnbloatApp,
     driver: driver::App,
+    cleanup: cleanup::CleanupApp,
     logo: Option<egui::TextureHandle>,
     splash_mulai: std::time::Instant,
     splash_selesai: bool,
@@ -333,6 +350,7 @@ impl ToolboxApp {
         }
         let modul = match std::env::var("AETHER_TOOLBOX_MODULE").as_deref() {
             Ok("driver") => Modul::Driver,
+            Ok("cleanup") => Modul::Cleanup,
             Ok("oem") => Modul::Oem,
             Ok("info") => Modul::Info,
             Ok("about") => Modul::About,
@@ -357,6 +375,7 @@ impl ToolboxApp {
             english,
             unbloat,
             driver,
+            cleanup: cleanup::CleanupApp::new(),
             logo: None,
             splash_mulai: std::time::Instant::now(),
             splash_selesai,
@@ -383,8 +402,7 @@ impl ToolboxApp {
 
     fn logo_tex(&mut self, ctx: &egui::Context) -> egui::TextureHandle {
         if self.logo.is_none() {
-            let image =
-                egui::ColorImage::from_rgba_unmultiplied([LOGO_SIZE, LOGO_SIZE], LOGO_RGBA);
+            let image = egui::ColorImage::from_rgba_unmultiplied([LOGO_SIZE, LOGO_SIZE], LOGO_RGBA);
             self.logo = Some(ctx.load_texture("logo-toolbox", image, egui::TextureOptions::LINEAR));
         }
         self.logo.clone().unwrap()
@@ -490,9 +508,10 @@ impl ToolboxApp {
                             },
                         );
                         // Navigasi modul.
-                        let nav: [(Modul, Ikon, &str, &str); 5] = [
+                        let nav: [(Modul, Ikon, &str, &str); 6] = [
                             (Modul::Unbloat, Ikon::Sapu, "Unbloat", "Unbloat"),
                             (Modul::Driver, Ikon::Chip, "Driver", "Driver"),
+                            (Modul::Cleanup, Ikon::Sapu, "Cleanup", "Bersih"),
                             (Modul::Oem, Ikon::Kotak, "OEM Apps", "Aplikasi OEM"),
                             (Modul::Info, Ikon::Info, "Device Info", "Perangkat"),
                             (Modul::About, Ikon::Info, "About", "Tentang"),
@@ -545,8 +564,13 @@ impl ToolboxApp {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             // Close, hover merah-oranye khas tema.
-                            if tombol_jendela(ui, Ikon::Close, palet, true, self.t("Close", "Tutup"))
-                            {
+                            if tombol_jendela(
+                                ui,
+                                Ikon::Close,
+                                palet,
+                                true,
+                                self.t("Close", "Tutup"),
+                            ) {
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                             }
                             if tombol_jendela(
@@ -564,9 +588,7 @@ impl ToolboxApp {
                                     self.t("Maximize", "Maksimalkan")
                                 },
                             ) {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(
-                                    !maximized,
-                                ));
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                             }
                             if tombol_jendela(
                                 ui,
@@ -579,8 +601,8 @@ impl ToolboxApp {
                             }
                             ui.add_space(10.0);
                             // Toggle tema, ikon saja.
-                            let (rect, resp) =
-                                ui.allocate_exact_size(egui::vec2(42.0, 42.0), egui::Sense::click());
+                            let (rect, resp) = ui
+                                .allocate_exact_size(egui::vec2(42.0, 42.0), egui::Sense::click());
                             ui.painter().rect_filled(
                                 rect,
                                 2.0,
@@ -619,8 +641,8 @@ impl ToolboxApp {
                                 simpan_prefs(self.terang, self.english);
                             }
                             // Toggle bahasa EN/ID.
-                            let (rect, resp) =
-                                ui.allocate_exact_size(egui::vec2(64.0, 42.0), egui::Sense::click());
+                            let (rect, resp) = ui
+                                .allocate_exact_size(egui::vec2(64.0, 42.0), egui::Sense::click());
                             ui.painter().rect_filled(
                                 rect,
                                 2.0,
@@ -681,10 +703,7 @@ impl ToolboxApp {
                 egui::CursorIcon::ResizeNorth,
             ),
             (
-                egui::Rect::from_min_max(
-                    egui::pos2(rect.left(), rect.bottom() - e),
-                    rect.max,
-                ),
+                egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - e), rect.max),
                 D::South,
                 egui::CursorIcon::ResizeSouth,
             ),
@@ -694,10 +713,7 @@ impl ToolboxApp {
                 egui::CursorIcon::ResizeWest,
             ),
             (
-                egui::Rect::from_min_max(
-                    egui::pos2(rect.right() - e, rect.top()),
-                    rect.max,
-                ),
+                egui::Rect::from_min_max(egui::pos2(rect.right() - e, rect.top()), rect.max),
                 D::East,
                 egui::CursorIcon::ResizeEast,
             ),
@@ -755,7 +771,7 @@ impl ToolboxApp {
         let palet = self.palet();
         // Log bawah sama seperti modul Driver.
         egui::TopBottomPanel::bottom("info-log")
-            .exact_height(120.0)
+            .exact_height(64.0)
             .frame(
                 egui::Frame::new()
                     .fill(palet.latar)
@@ -1080,8 +1096,8 @@ impl ToolboxApp {
                             );
                             ui.label(
                                 egui::RichText::new(self.t(
-                                    "Tested on Windows 10 22H2",
-                                    "Diuji di Windows 10 22H2",
+                                    "Core modules tested on Windows 10 22H2; Cleanup ready to test, not yet proven",
+                                    "Modul inti diuji di Windows 10 22H2; Cleanup siap dites, belum terbukti",
                                 ))
                                 .size(13.0)
                                 .strong()
@@ -1092,25 +1108,31 @@ impl ToolboxApp {
                     ui.add_space(14.0);
                     ui.label(
                         egui::RichText::new(self.t(
-                            "One lightweight Windows toolbox: debloat, official drivers, OEM companion apps, and device info, in a single exe. Everything is manual, nothing installs or removes itself.",
-                            "Satu kotak perkakas Windows yang ringan: debloat, driver resmi, aplikasi pendukung OEM, dan info perangkat, dalam satu exe. Semua manual, tidak ada yang memasang atau menghapus sendiri.",
+                            "One lightweight Windows toolbox: debloat, official drivers, cleanup, OEM companion apps, and device info, in a single exe. Everything is manual, nothing installs or removes itself.",
+                            "Satu kotak perkakas Windows yang ringan: debloat, driver resmi, bersih-bersih, aplikasi pendukung OEM, dan info perangkat, dalam satu exe. Semua manual, tidak ada yang memasang atau menghapus sendiri.",
                         ))
                         .size(15.0)
                         .color(palet.teks),
                     );
                     ui.add_space(14.0);
-                    let modul: [(&str, &str, &str, &str); 4] = [
+                    let modul: [(&str, &str, &str, &str); 5] = [
                         (
                             "Unbloat",
                             "Unbloat",
-                            "Remove bloatware for real, calm telemetry, download Brave, and set the Windows Update mode: Normal, Recommended Half, Recommended Full, or Fully Off.",
-                            "Hapus bloatware sampai bersih, tenangkan telemetri, unduh Brave, dan atur mode Windows Update: Normal, Rekomendasi Half, Rekomendasi Full, atau Full mati.",
+                            "Remove bloatware for real, calm telemetry, download Brave, and set the Windows Update mode: Normal, Recommended Half, Recommended Full, No Auto Update, or Fully Off.",
+                            "Hapus bloatware sampai bersih, tenangkan telemetri, unduh Brave, dan atur mode Windows Update: Normal, Rekomendasi Half, Rekomendasi Full, Tanpa Update Otomatis, atau Full mati.",
                         ),
                         (
                             "Driver",
                             "Driver",
-                            "Scan devices, list official Microsoft Update Catalog drivers matched by hardware ID, copy download links, and export the list as text.",
-                            "Pindai perangkat, tampilkan daftar driver resmi Microsoft Update Catalog yang dicocokkan dengan ID perangkat keras, salin tautan unduhan, dan ekspor daftar sebagai teks.",
+                            "Scan devices, list official Microsoft Update Catalog drivers matched by hardware ID, copy download links, export the list as text, or clean install one driver at a time with version verification.",
+                            "Pindai perangkat, tampilkan daftar driver resmi Microsoft Update Catalog yang dicocokkan dengan ID perangkat keras, salin tautan unduhan, ekspor daftar sebagai teks, atau clean install satu driver sekali jalan dengan verifikasi versi.",
+                        ),
+                        (
+                            "Cleanup",
+                            "Bersih",
+                            "Disk cleaner with preview and disk map, startup manager, Game/Work speed profile, context menu manager, and winget upgrades with an optional weekly schedule. Manual; toggles and profiles are reversible and verified, disk cleaning and Recycle Bin emptying are permanent. No background service.",
+                            "Pembersih disk dengan preview dan peta disk, manajer startup, profil kecepatan Game/Work, manajer menu klik kanan, dan upgrade winget dengan jadwal mingguan opsional. Manual; toggle dan profil bisa dibalik dan diverifikasi, pembersihan disk dan pengosongan Recycle Bin permanen. Tanpa background service.",
                         ),
                         (
                             "OEM Apps",
@@ -1153,8 +1175,8 @@ impl ToolboxApp {
                         palet,
                         self.t("Technology", "Teknologi"),
                         self.t(
-                            "Rust, one exe, egui interface. No installer, no bundled browser.",
-                            "Rust, satu exe, antarmuka egui. Tanpa installer, tanpa browser tertanam.",
+                            "Rust, one exe, egui interface. Installer and portable builds, no bundled browser.",
+                            "Rust, satu exe, antarmuka egui. Ada versi installer dan portable, tanpa browser tertanam.",
                         ),
                         None,
                     );
@@ -1263,13 +1285,7 @@ impl ToolboxApp {
     }
 }
 
-fn baris_info(
-    ui: &mut egui::Ui,
-    palet: Palet,
-    label: &str,
-    value: &str,
-    _extra: Option<()>,
-) {
+fn baris_info(ui: &mut egui::Ui, palet: Palet, label: &str, value: &str, _extra: Option<()>) {
     egui::Frame::new()
         .fill(palet.kartu)
         .stroke(egui::Stroke::new(1.0_f32, palet.garis))
@@ -1288,10 +1304,8 @@ fn baris_info(
                     palet.teks_redup,
                 );
                 ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(value).size(15.0).color(palet.teks),
-                    )
-                    .wrap(),
+                    egui::Label::new(egui::RichText::new(value).size(15.0).color(palet.teks))
+                        .wrap(),
                 );
             });
         });
@@ -1300,13 +1314,7 @@ fn baris_info(
 
 /// Tombol jendela 46x42, ikon vektor di tengah, hover jelas.
 /// Close hover merah-oranye khas tema dengan ikon putih.
-fn tombol_jendela(
-    ui: &mut egui::Ui,
-    ikon: Ikon,
-    palet: Palet,
-    close: bool,
-    tooltip: &str,
-) -> bool {
+fn tombol_jendela(ui: &mut egui::Ui, ikon: Ikon, palet: Palet, close: bool, tooltip: &str) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(46.0, 42.0), egui::Sense::click());
     let hovered = resp.hovered();
     let bg = if close && hovered {
@@ -1328,21 +1336,23 @@ fn tombol_jendela(
         egui::Stroke::new(1.0_f32, palet.garis),
         egui::StrokeKind::Inside,
     );
-    let icon_rect =
-        egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0));
+    let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0));
     gambar_ikon(ui.painter(), icon_rect, ikon, fg);
     resp.on_hover_text(tooltip).clicked()
 }
 
 impl eframe::App for ToolboxApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        winframe::maintain(frame);
         terapkan_tema(ctx, self.terang);
         // Samakan tema dan bahasa kedua modul dengan shell.
         self.unbloat.set_prefs(self.terang, self.english, ctx);
         self.driver.set_prefs(self.terang, self.english);
+        self.cleanup.set_prefs(self.terang, self.english);
         // Proses latar tetap dipoll walau modulnya tidak dibuka.
         self.unbloat.poll_channels(ctx);
         self.driver.poll_events();
+        self.cleanup.poll();
         if !self.splash_selesai {
             self.ui_titlebar(ctx);
             if self.ui_splash(ctx) {
@@ -1357,6 +1367,7 @@ impl eframe::App for ToolboxApp {
                 self.driver.set_view(driver::View::Drivers);
                 self.driver.ui(ctx);
             }
+            Modul::Cleanup => self.cleanup.ui(ctx),
             Modul::Oem => {
                 self.driver.set_view(driver::View::Oem);
                 self.driver.ui(ctx);
@@ -1369,6 +1380,9 @@ impl eframe::App for ToolboxApp {
 }
 
 fn main() -> eframe::Result {
+    if let Some(code) = installer::handle_args() {
+        std::process::exit(code);
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(egui::IconData {
@@ -1376,7 +1390,9 @@ fn main() -> eframe::Result {
                 width: LOGO_SIZE as u32,
                 height: LOGO_SIZE as u32,
             })
-            .with_inner_size([1280.0, 840.0])
+            // 700px tall fits a 1366x768 work area (738px) without
+            // the bottom of the window falling off-screen.
+            .with_inner_size([1280.0, 700.0])
             .with_min_inner_size([1100.0, 680.0])
             .with_decorations(false)
             .with_title("Aether Toolbox"),

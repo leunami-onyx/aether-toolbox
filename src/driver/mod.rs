@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod install;
 pub mod lang;
 pub mod model;
 pub mod oem;
@@ -7,7 +8,12 @@ pub mod scan;
 use catalog::Candidate;
 use eframe::egui;
 use lang::{strings, Lang};
-use model::{classify_update, compare_versions, hwid_variants, mask_serial, normalize_hwid, serial_label, Device, DeviceStatus, SystemInfo, UpdateState};
+use model::{
+    candidate_list_height, classify_check_outcome, classify_update, clean_install_available,
+    clean_install_button_state, compare_versions, installed_version_unknown, CheckOutcome,
+    CleanInstallButton, hwid_variants, mask_serial, normalize_hwid, serial_label, Device,
+    DeviceStatus, SystemInfo, UpdateState,
+};
 use std::cmp::Ordering;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -108,11 +114,23 @@ fn style_tema(palet: Palet, terang: bool) -> egui::Style {
     style.spacing.indent = 20.0;
     use egui::{FontFamily, FontId, TextStyle};
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(27.0, FontFamily::Proportional)),
+        (
+            TextStyle::Heading,
+            FontId::new(27.0, FontFamily::Proportional),
+        ),
         (TextStyle::Body, FontId::new(15.0, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(15.0, FontFamily::Proportional)),
-        (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
-        (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
+        (
+            TextStyle::Button,
+            FontId::new(15.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Small,
+            FontId::new(12.5, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(13.0, FontFamily::Monospace),
+        ),
     ]
     .into();
     style.visuals = visuals_tema(palet, terang);
@@ -193,10 +211,7 @@ fn gambar_ikon(painter: &egui::Painter, rect: egui::Rect, ikon: Ikon, warna: egu
                 stroke,
             );
             painter.line_segment(
-                [
-                    egui::pos2(c.x - r, c.y + r),
-                    egui::pos2(c.x + r, c.y + r),
-                ],
+                [egui::pos2(c.x - r, c.y + r), egui::pos2(c.x + r, c.y + r)],
                 stroke,
             );
         }
@@ -216,13 +231,11 @@ fn gambar_ikon(painter: &egui::Painter, rect: egui::Rect, ikon: Ikon, warna: egu
         Ikon::Bulan => {
             let mut points = Vec::new();
             for i in 0..=24 {
-                let a = std::f32::consts::FRAC_PI_2
-                    + (i as f32 / 24.0) * std::f32::consts::PI;
+                let a = std::f32::consts::FRAC_PI_2 + (i as f32 / 24.0) * std::f32::consts::PI;
                 points.push(egui::pos2(c.x + r * a.cos(), c.y + r * a.sin()));
             }
             for i in 0..=24 {
-                let a = -std::f32::consts::FRAC_PI_2
-                    - (i as f32 / 24.0) * std::f32::consts::PI;
+                let a = -std::f32::consts::FRAC_PI_2 - (i as f32 / 24.0) * std::f32::consts::PI;
                 points.push(egui::pos2(
                     c.x + r * 0.45 + r * 0.72 * a.cos(),
                     c.y + r * a.sin(),
@@ -232,18 +245,11 @@ fn gambar_ikon(painter: &egui::Painter, rect: egui::Rect, ikon: Ikon, warna: egu
         }
         Ikon::Bahasa => {
             painter.circle_stroke(c, r, stroke);
-            painter.line_segment(
-                [egui::pos2(c.x - r, c.y), egui::pos2(c.x + r, c.y)],
-                stroke,
-            );
+            painter.line_segment([egui::pos2(c.x - r, c.y), egui::pos2(c.x + r, c.y)], stroke);
             let mut points = Vec::new();
             for i in 0..=20 {
-                let a = -std::f32::consts::FRAC_PI_2
-                    + (i as f32 / 20.0) * std::f32::consts::TAU;
-                points.push(egui::pos2(
-                    c.x + r * 0.45 * a.cos(),
-                    c.y + r * a.sin(),
-                ));
+                let a = -std::f32::consts::FRAC_PI_2 + (i as f32 / 20.0) * std::f32::consts::TAU;
+                points.push(egui::pos2(c.x + r * 0.45 * a.cos(), c.y + r * a.sin()));
             }
             painter.add(egui::Shape::line(points, stroke));
         }
@@ -284,7 +290,10 @@ fn gambar_ikon(painter: &egui::Painter, rect: egui::Rect, ikon: Ikon, warna: egu
             ];
             painter.add(egui::Shape::line(points, stroke));
             painter.line_segment(
-                [egui::pos2(c.x, c.y - r * 0.25), egui::pos2(c.x, c.y + r * 0.3)],
+                [
+                    egui::pos2(c.x, c.y - r * 0.25),
+                    egui::pos2(c.x, c.y + r * 0.3),
+                ],
                 stroke,
             );
             painter.circle_filled(egui::pos2(c.x, c.y + r * 0.55), 1.6, warna);
@@ -331,22 +340,37 @@ fn gambar_ikon(painter: &egui::Painter, rect: egui::Rect, ikon: Ikon, warna: egu
 enum WorkerEvent {
     Log(String),
     ScanDone(Result<(SystemInfo, Vec<Device>), String>),
-    OemDownloadDone { name: String, result: Result<std::path::PathBuf, String> },
+    OemDownloadDone {
+        name: String,
+        result: Result<std::path::PathBuf, String>,
+    },
     SearchDone {
         instance_id: String,
         result: Result<Vec<Candidate>, String>,
     },
     UpdateCheckDone {
         generation: u64,
+        hwid: String,
         instance_ids: Vec<String>,
         result: Result<Vec<Candidate>, String>,
+        from_cache: bool,
     },
     LinkDone {
         update_id: String,
         result: Result<String, String>,
     },
+    InstallDone {
+        instance_id: String,
+        result: Result<String, String>,
+    },
     ExportDone {
-        result: Result<(std::path::PathBuf, std::collections::HashMap<String, String>), String>,
+        result: Result<
+            (
+                std::path::PathBuf,
+                std::collections::HashMap<String, String>,
+            ),
+            String,
+        >,
     },
 }
 
@@ -377,11 +401,12 @@ fn export_rank(state: UpdateState) -> u8 {
         UpdateState::UpdateAvailable => 0,
         UpdateState::Missing => 1,
         UpdateState::CheckFailed => 2,
-        UpdateState::Checking => 3,
-        UpdateState::NoCatalog => 4,
-        UpdateState::NotChecked => 5,
-        UpdateState::Skipped => 6,
-        UpdateState::UpToDate => 7,
+        UpdateState::UnknownVersion => 3,
+        UpdateState::Checking => 4,
+        UpdateState::NoCatalog => 5,
+        UpdateState::NotChecked => 6,
+        UpdateState::Skipped => 7,
+        UpdateState::UpToDate => 8,
     }
 }
 
@@ -399,6 +424,8 @@ fn export_status(state: UpdateState, indonesian: bool) -> &'static str {
         (UpdateState::NoCatalog, true) => "Tidak ada di katalog",
         (UpdateState::CheckFailed, false) => "Check failed",
         (UpdateState::CheckFailed, true) => "Gagal dicek",
+        (UpdateState::UnknownVersion, false) => "Installed version unknown",
+        (UpdateState::UnknownVersion, true) => "Versi terpasang tidak diketahui",
         (UpdateState::Skipped, false) => "Skipped",
         (UpdateState::Skipped, true) => "Dilewati",
         (UpdateState::NotChecked, false) => "Not checked yet",
@@ -425,9 +452,9 @@ fn build_export_text(
         system.model
     ));
     out.push_str(if indonesian {
-        "Sumber tautan: Microsoft Update Catalog. Aplikasi tidak mengunduh atau memasang driver.\n\n"
+        "Sumber tautan: Microsoft Update Catalog. Clean install tersedia per driver di aplikasi.\n\n"
     } else {
-        "Link source: Microsoft Update Catalog. This app does not download or install drivers.\n\n"
+        "Link source: Microsoft Update Catalog. Clean install is available per driver in the app.\n\n"
     });
     for row in rows {
         let device = &row.device;
@@ -439,11 +466,23 @@ fn build_export_text(
         out.push_str(&format!(
             "  {}: {} | {}: {} | {}: {}\n",
             if indonesian { "Terpasang" } else { "Installed" },
-            if device.driver_version.is_empty() { "-" } else { &device.driver_version },
+            if device.driver_version.is_empty() {
+                "-"
+            } else {
+                &device.driver_version
+            },
             if indonesian { "Kelas" } else { "Class" },
-            if device.class.is_empty() { "-" } else { &device.class },
+            if device.class.is_empty() {
+                "-"
+            } else {
+                &device.class
+            },
             if indonesian { "Penyedia" } else { "Provider" },
-            if device.driver_provider.is_empty() { "-" } else { &device.driver_provider },
+            if device.driver_provider.is_empty() {
+                "-"
+            } else {
+                &device.driver_provider
+            },
         ));
         if let Some(candidate) = &row.candidate {
             out.push_str(&format!(
@@ -459,18 +498,30 @@ fn build_export_text(
                 .or_else(|| links.get(&candidate.update_id));
             out.push_str(&format!(
                 "  {}: {}\n",
-                if indonesian { "Tautan unduhan" } else { "Download link" },
+                if indonesian {
+                    "Tautan unduhan"
+                } else {
+                    "Download link"
+                },
                 link.map(|s| s.as_str()).unwrap_or("-")
             ));
         } else {
             out.push_str(&format!(
                 "  {}: -\n",
-                if indonesian { "Tautan unduhan" } else { "Download link" }
+                if indonesian {
+                    "Tautan unduhan"
+                } else {
+                    "Download link"
+                }
             ));
         }
         out.push_str(&format!(
             "  {}: {}\n\n",
-            if indonesian { "ID perangkat keras" } else { "Hardware ID" },
+            if indonesian {
+                "ID perangkat keras"
+            } else {
+                "Hardware ID"
+            },
             device.primary_hwid().unwrap_or("-")
         ));
     }
@@ -481,7 +532,13 @@ fn export_driver_list(
     system: &SystemInfo,
     rows: &[ExportRow],
     indonesian: bool,
-) -> Result<(std::path::PathBuf, std::collections::HashMap<String, String>), String> {
+) -> Result<
+    (
+        std::path::PathBuf,
+        std::collections::HashMap<String, String>,
+    ),
+    String,
+> {
     let mut links: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut wanted: Vec<String> = Vec::new();
     for row in rows {
@@ -534,8 +591,7 @@ fn export_driver_list(
     let text = build_export_text(system, rows, &links, indonesian);
     let dir = oem::oem_download_dir();
     let path = dir.join("aether-toolbox-driver-list.txt");
-    std::fs::write(&path, text)
-        .map_err(|e| format!("Cannot write {}: {}", path.display(), e))?;
+    std::fs::write(&path, text).map_err(|e| format!("Cannot write {}: {}", path.display(), e))?;
     Ok((path, links))
 }
 
@@ -572,6 +628,11 @@ pub struct App {
     checking_updates: bool,
     check_done: usize,
     check_total: usize,
+    check_succeeded: usize,
+    check_failed: usize,
+    check_cache_hits: usize,
+    check_fail_examples: Vec<(String, String)>,
+    check_outcome: Option<CheckOutcome>,
     check_generation: u64,
     action_result: Option<(bool, String)>,
     exporting: bool,
@@ -579,8 +640,21 @@ pub struct App {
     pending_copy: Option<String>,
     pending_select_instance: Option<String>,
     rescan_pending: bool,
+    installing: Option<String>,
+    confirm_install: Option<String>,
     tx: Sender<WorkerEvent>,
     rx: Receiver<WorkerEvent>,
+}
+
+/// Indeks kandidat terpilih bawaan: kandidat optimal yang
+/// belum terpasang. Semua kandidat tertolak/tidak lebih baru
+/// berarti tidak ada pilihan bawaan; daftar tetap tampil
+/// sebagai info, tombol install tidak ditawarkan.
+fn optimal_candidate_index(candidates: &[Candidate], installed_version: &str) -> Option<usize> {
+    let optimal = catalog::select_optimal_candidate(candidates, installed_version)?;
+    candidates
+        .iter()
+        .position(|candidate| candidate.update_id == optimal.update_id)
 }
 
 fn log_path() -> std::path::PathBuf {
@@ -645,6 +719,11 @@ impl App {
             checking_updates: false,
             check_done: 0,
             check_total: 0,
+            check_succeeded: 0,
+            check_failed: 0,
+            check_cache_hits: 0,
+            check_fail_examples: Vec::new(),
+            check_outcome: None,
             check_generation: 0,
             action_result: None,
             exporting: false,
@@ -652,6 +731,8 @@ impl App {
             pending_copy: None,
             pending_select_instance: None,
             rescan_pending: false,
+            installing: None,
+            confirm_install: None,
             tx,
             rx,
         };
@@ -670,7 +751,11 @@ impl App {
         let text = format!(
             "tema={0}\nbahasa={1}\ntheme={2}\nlang={3}\n",
             if self.terang { "terang" } else { "gelap" },
-            if self.lang == Lang::Id { "indonesia" } else { "english" },
+            if self.lang == Lang::Id {
+                "indonesia"
+            } else {
+                "english"
+            },
             if self.terang { "light" } else { "dark" },
             if self.lang == Lang::Id { "id" } else { "en" }
         );
@@ -721,14 +806,25 @@ impl App {
     }
 
     fn update_state(&self, device: &Device) -> UpdateState {
-        self.checks.get(&device.instance_id).map(|c| c.state).unwrap_or(
-            if device.status == DeviceStatus::MissingDriver { UpdateState::Missing } else { UpdateState::NotChecked },
-        )
+        self.checks
+            .get(&device.instance_id)
+            .map(|c| c.state)
+            .unwrap_or(if device.status == DeviceStatus::MissingDriver {
+                UpdateState::Missing
+            } else {
+                UpdateState::NotChecked
+            })
     }
 
     /// Cek otomatis semua perangkat ke katalog sesudah pindai.
     /// Perangkat dengan hardware ID sama digabung satu pencarian,
-    /// empat pekerja paralel, yang bermasalah didahulukan.
+    /// yang bermasalah didahulukan. Query berjalan SATU pekerja
+    /// berurutan dengan jeda, hasil sukses di-cache 6 jam, HWID
+    /// inbox/virtual dilewati, dan query berhenti sesudah 3
+    /// halaman block berturut-turut: 4 pekerja paralel 67 query
+    /// membuat katalog memblokir 55 query di the test machine
+    /// 2026-12-23. Yang dihitung need update hanya kandidat
+    /// optimal aplikabel yang belum terpasang.
     fn start_update_check(&mut self) {
         self.check_generation += 1;
         let generation = self.check_generation;
@@ -736,17 +832,31 @@ impl App {
         let mut groups: std::collections::HashMap<String, (String, Vec<String>, u8)> =
             std::collections::HashMap::new();
         let mut order: Vec<String> = Vec::new();
+        let mut skipped = 0usize;
         for device in &self.devices {
-            let Some(hwid) = device.primary_hwid() else {
-                self.checks.insert(device.instance_id.clone(), DriverCheck { state: UpdateState::Skipped, candidates: Vec::new() });
+            // HWID pertama yang layak ditanyakan ke katalog;
+            // enumerator inbox/virtual dilewati, bukan di-query.
+            let Some(hwid) = device
+                .hardware_ids
+                .iter()
+                .find(|hwid| catalog::catalog_query_worthwhile(hwid))
+                .cloned()
+            else {
+                skipped += 1;
+                self.checks.insert(
+                    device.instance_id.clone(),
+                    DriverCheck {
+                        state: UpdateState::Skipped,
+                        candidates: Vec::new(),
+                    },
+                );
                 continue;
             };
-            let upper = normalize_hwid(hwid);
-            if upper.starts_with("ROOT\\") || upper.starts_with("SWD\\") || upper.starts_with("ACPI\\") || upper.starts_with("UMB\\") {
-                self.checks.insert(device.instance_id.clone(), DriverCheck { state: UpdateState::Skipped, candidates: Vec::new() });
-                continue;
-            }
-            let key = hwid_variants(hwid).last().cloned().unwrap_or_else(|| upper.clone());
+            let upper = normalize_hwid(&hwid);
+            let key = hwid_variants(&hwid)
+                .last()
+                .cloned()
+                .unwrap_or_else(|| upper.clone());
             let priority: u8 = match device.status {
                 DeviceStatus::MissingDriver => 0,
                 DeviceStatus::Problem => 1,
@@ -756,37 +866,108 @@ impl App {
                     _ => 4,
                 },
             };
-            self.checks.insert(device.instance_id.clone(), DriverCheck { state: UpdateState::Checking, candidates: Vec::new() });
+            self.checks.insert(
+                device.instance_id.clone(),
+                DriverCheck {
+                    state: UpdateState::Checking,
+                    candidates: Vec::new(),
+                },
+            );
             match groups.get_mut(&key) {
-                Some((_, ids, prio)) => { ids.push(device.instance_id.clone()); *prio = (*prio).min(priority); }
-                None => { order.push(key.clone()); groups.insert(key, (hwid.to_string(), vec![device.instance_id.clone()], priority)); }
+                Some((_, ids, prio)) => {
+                    ids.push(device.instance_id.clone());
+                    *prio = (*prio).min(priority);
+                }
+                None => {
+                    order.push(key.clone());
+                    groups.insert(
+                        key,
+                        (hwid.clone(), vec![device.instance_id.clone()], priority),
+                    );
+                }
             }
         }
-        let mut jobs: Vec<(String, Vec<String>, u8)> = order.into_iter().filter_map(|k| groups.remove(&k)).collect();
+        let mut jobs: Vec<(String, Vec<String>, u8)> = order
+            .into_iter()
+            .filter_map(|k| groups.remove(&k))
+            .collect();
         jobs.sort_by_key(|j| j.2);
         self.check_total = jobs.len();
         self.check_done = 0;
+        self.check_succeeded = 0;
+        self.check_failed = 0;
+        self.check_cache_hits = 0;
+        self.check_fail_examples.clear();
+        self.check_outcome = None;
         self.checking_updates = !jobs.is_empty();
-        self.log(format!("Automatic update check: {} unique hardware ID(s) against Microsoft Update Catalog", jobs.len()));
-        if jobs.is_empty() { return; }
-        let queue = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(jobs)));
-        for _ in 0..4 {
-            let queue = queue.clone();
-            let tx = self.tx.clone();
-            std::thread::spawn(move || loop {
-                let job = { queue.lock().unwrap().pop_front() };
-                let Some((hwid, ids, _)) = job else { break };
-                let result = catalog::search(&hwid, &mut |_| {});
-                let _ = tx.send(WorkerEvent::UpdateCheckDone { generation, instance_ids: ids, result });
-            });
+        self.log(format!(
+            "Automatic update check: {} unique hardware ID(s) against Microsoft Update Catalog ({} device(s) skipped as inbox/virtual, successful results cached for 6 hours, queries run one at a time)",
+            jobs.len(),
+            skipped
+        ));
+        if jobs.is_empty() {
+            return;
         }
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let mut stopper = catalog::BlockStopper::new(3);
+            let mut stopped = false;
+            for (hwid, ids, _) in jobs {
+                if stopped {
+                    let _ = tx.send(WorkerEvent::UpdateCheckDone {
+                        generation,
+                        hwid,
+                        instance_ids: ids,
+                        result: Err(
+                            "Catalog check stopped after 3 consecutive blocked responses; this device was not checked"
+                                .to_string(),
+                        ),
+                        from_cache: false,
+                    });
+                    continue;
+                }
+                let (result, from_cache) =
+                    match catalog::search_cached(&hwid, &mut |_| {}, true) {
+                        Ok((rows, cached)) => (Ok(rows), cached),
+                        Err(e) => (Err(e), false),
+                    };
+                let block = result
+                    .as_ref()
+                    .err()
+                    .map(|e| catalog::is_block_error(e))
+                    .unwrap_or(false);
+                if stopper.record(result.is_ok(), block) {
+                    stopped = true;
+                    let _ = tx.send(WorkerEvent::Log(
+                        "Catalog appears to be blocking requests (3 consecutive blocked pages); stopping the remaining queries instead of hammering it. Results are incomplete."
+                            .to_string(),
+                    ));
+                }
+                let _ = tx.send(WorkerEvent::UpdateCheckDone {
+                    generation,
+                    hwid,
+                    instance_ids: ids,
+                    result,
+                    from_cache,
+                });
+                if !from_cache {
+                    std::thread::sleep(std::time::Duration::from_millis(1200));
+                }
+            }
+        });
     }
 
     fn start_search(&mut self) {
         let Some(device) = self.selected.and_then(|i| self.devices.get(i)).cloned() else {
             return;
         };
-        let Some(hwid) = device.primary_hwid().map(|s| s.to_string()) else {
+        let Some(hwid) = device
+            .hardware_ids
+            .iter()
+            .find(|hwid| catalog::catalog_query_worthwhile(hwid))
+            .cloned()
+            .or_else(|| device.primary_hwid().map(|s| s.to_string()))
+        else {
             self.log(format!("Device {} has no hardware ID", device.name));
             return;
         };
@@ -794,12 +975,21 @@ impl App {
         self.candidates.clear();
         self.selected_candidate = None;
         self.candidates_for = device.instance_id.clone();
+        self.log(
+            "Find driver manual search: bypassing the 6-hour catalog cache for this device"
+                .to_string(),
+        );
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let tx_log = tx.clone();
-            let result = catalog::search(&hwid, &mut |s| {
-                let _ = tx_log.send(WorkerEvent::Log(s.to_string()));
-            });
+            let result = catalog::search_cached(
+                &hwid,
+                &mut |s| {
+                    let _ = tx_log.send(WorkerEvent::Log(s.to_string()));
+                },
+                false,
+            )
+            .map(|(rows, _from_cache)| rows);
             let _ = tx.send(WorkerEvent::SearchDone {
                 instance_id: device.instance_id.clone(),
                 result,
@@ -819,16 +1009,39 @@ impl App {
         self.action_result = None;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let result = catalog::download_links(&candidate.update_id)
-                .and_then(|files| {
-                    files
-                        .into_iter()
-                        .next()
-                        .map(|f| f.url)
-                        .ok_or_else(|| "Catalog returned no download link".to_string())
-                });
+            let result = catalog::download_links(&candidate.update_id).and_then(|files| {
+                files
+                    .into_iter()
+                    .next()
+                    .map(|f| f.url)
+                    .ok_or_else(|| "Catalog returned no download link".to_string())
+            });
             let _ = tx.send(WorkerEvent::LinkDone {
                 update_id: candidate.update_id.clone(),
+                result,
+            });
+        });
+    }
+
+    fn start_clean_install(&mut self, device: Device, candidate: Candidate) {
+        if self.installing.is_some() {
+            return;
+        }
+        self.installing = Some(device.instance_id.clone());
+        self.confirm_install = None;
+        self.action_result = None;
+        self.log(format!(
+            "Clean install started: {} {} -> {}",
+            device.name, device.driver_version, candidate.version
+        ));
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let tx_log = tx.clone();
+            let result = install::clean_install(&device, &candidate, &mut |s| {
+                let _ = tx_log.send(WorkerEvent::Log(s.to_string()));
+            });
+            let _ = tx.send(WorkerEvent::InstallDone {
+                instance_id: device.instance_id.clone(),
                 result,
             });
         });
@@ -846,10 +1059,9 @@ impl App {
             .map(|device| ExportRow {
                 device: device.clone(),
                 state: self.update_state(device),
-                candidate: self
-                    .checks
-                    .get(&device.instance_id)
-                    .and_then(|c| c.candidates.first().cloned()),
+                candidate: self.checks.get(&device.instance_id).and_then(|c| {
+                    catalog::select_optimal_candidate(&c.candidates, &device.driver_version)
+                }),
             })
             .collect();
         rows.sort_by(|a, b| {
@@ -880,11 +1092,11 @@ impl App {
             let dir = oem::oem_download_dir();
             let dest = dir.join(oem::file_name_from_url(&entry.url));
             let tx_log = tx.clone();
-            let result = catalog::download_file(&entry.url, &dest, 0, &mut |_| {})
-                .and_then(|bytes| {
+            let result =
+                catalog::download_file(&entry.url, &dest, 0, &mut |_| {}).and_then(|bytes| {
                     use sha2::{Digest, Sha256};
-                    let data = std::fs::read(&dest)
-                        .map_err(|e| format!("Cannot read download: {}", e))?;
+                    let data =
+                        std::fs::read(&dest).map_err(|e| format!("Cannot read download: {}", e))?;
                     let hash = format!("{:x}", Sha256::digest(&data));
                     let _ = tx_log.send(WorkerEvent::Log(format!(
                         "OEM download size {} bytes sha256 {}",
@@ -949,9 +1161,17 @@ impl App {
                             self.system = system;
                             self.devices = devices;
                             self.scanned = true;
-                            self.selected = self.pending_select_instance.take()
-                                .and_then(|id| self.devices.iter().position(|d| d.instance_id == id))
-                                .or(if self.devices.is_empty() { None } else { Some(0) });
+                            self.selected = self
+                                .pending_select_instance
+                                .take()
+                                .and_then(|id| {
+                                    self.devices.iter().position(|d| d.instance_id == id)
+                                })
+                                .or(if self.devices.is_empty() {
+                                    None
+                                } else {
+                                    Some(0)
+                                });
                             self.candidates.clear();
                             self.selected_candidate = None;
                             if self.rescan_pending {
@@ -977,51 +1197,189 @@ impl App {
                         match result {
                             Ok(rows) => {
                                 self.log(format!("Candidates: {}", rows.len()));
-                                self.candidates = rows;
+                                let installed = self
+                                    .devices
+                                    .iter()
+                                    .find(|d| d.instance_id == instance_id)
+                                    .map(|d| d.driver_version.clone())
+                                    .unwrap_or_default();
                                 self.selected_candidate =
-                                    if self.candidates.is_empty() { None } else { Some(0) };
+                                    optimal_candidate_index(&rows, &installed);
+                                if self.selected_candidate.is_none() && !rows.is_empty() {
+                                    self.log(
+                                        "No applicable newer candidate: the installed driver is the most optimal applicable one known, or every candidate is already known not applicable."
+                                            .to_string(),
+                                    );
+                                }
+                                self.candidates = rows;
                             }
-                            Err(e) => self.log(format!("Catalog search failed: {}", e)),
+                            Err(e) => {
+                                self.log(format!("Catalog search failed: {}", e));
+                                let s = strings(self.lang);
+                                self.action_result =
+                                    Some((false, format!("{}: {}", s.check_failed, e)));
+                            }
                         }
                     }
                 }
-                WorkerEvent::UpdateCheckDone { generation, instance_ids, result } => {
+                WorkerEvent::UpdateCheckDone {
+                    generation,
+                    hwid,
+                    instance_ids,
+                    result,
+                    from_cache,
+                } => {
                     if generation == self.check_generation {
                         self.check_done += 1;
-                        if self.check_done >= self.check_total { self.checking_updates = false; }
+                        if from_cache {
+                            self.check_cache_hits += 1;
+                        }
+                        match &result {
+                            Ok(_) => self.check_succeeded += 1,
+                            Err(e) => {
+                                self.check_failed += 1;
+                                // Kegagalan tidak ditelan, tetapi
+                                // juga tidak mengotori log 55
+                                // baris: simpan beberapa contoh,
+                                // ringkasannya ditulis di akhir.
+                                if self.check_fail_examples.len() < 3 {
+                                    self.check_fail_examples
+                                        .push((hwid.clone(), e.clone()));
+                                }
+                            }
+                        }
+                        if self.check_done >= self.check_total {
+                            self.checking_updates = false;
+                        }
                         for id in &instance_ids {
-                            let Some(device) = self.devices.iter().find(|d| &d.instance_id == id).cloned() else { continue };
+                            let Some(device) =
+                                self.devices.iter().find(|d| &d.instance_id == id).cloned()
+                            else {
+                                continue;
+                            };
                             let check = match &result {
                                 Ok(rows) => {
-                                    let best = rows.first();
+                                    // Need update hanya untuk
+                                    // kandidat optimal aplikabel
+                                    // yang belum terpasang.
+                                    // Kandidat lebih tinggi yang
+                                    // tidak aplikabel (null INF,
+                                    // tidak ada model build ini)
+                                    // dan downgrade tidak dihitung;
+                                    // tanpa kandidat optimal,
+                                    // terpasang sudah yang paling
+                                    // optimal yang diketahui.
+                                    let optimal = catalog::select_optimal_candidate(
+                                        rows,
+                                        &device.driver_version,
+                                    );
+                                    let catalog_version = match &optimal {
+                                        Some(candidate) => Some(candidate.version.clone()),
+                                        None if !rows.is_empty()
+                                            && !device.driver_version.is_empty() =>
+                                        {
+                                            Some(device.driver_version.clone())
+                                        }
+                                        None => None,
+                                    };
                                     DriverCheck {
-                                        state: classify_update(device.status, &device.driver_version, best.map(|c| c.version.as_str())),
+                                        state: classify_update(
+                                            device.status,
+                                            &device.driver_version,
+                                            catalog_version.as_deref(),
+                                        ),
                                         candidates: rows.clone(),
                                     }
                                 }
                                 Err(_) => DriverCheck {
-                                    state: if device.status == DeviceStatus::MissingDriver { UpdateState::Missing } else { UpdateState::CheckFailed },
+                                    state: if device.status == DeviceStatus::MissingDriver {
+                                        UpdateState::Missing
+                                    } else {
+                                        UpdateState::CheckFailed
+                                    },
                                     candidates: Vec::new(),
                                 },
                             };
                             if check.state == UpdateState::UpdateAvailable {
-                                if let Some(best) = check.candidates.first() {
-                                    self.log(format!("Update available: {} {} -> {}", device.name, device.driver_version, best.version));
+                                if let Some(best) = catalog::select_optimal_candidate(
+                                    &check.candidates,
+                                    &device.driver_version,
+                                ) {
+                                    self.log(format!(
+                                        "Update available (optimal applicable, not installed yet): {} {} -> {}",
+                                        device.name, device.driver_version, best.version
+                                    ));
                                 }
                             }
-                            if self.selected.and_then(|i| self.devices.get(i)).map(|d| &d.instance_id) == Some(id) && self.candidates.is_empty() {
+                            if self
+                                .selected
+                                .and_then(|i| self.devices.get(i))
+                                .map(|d| &d.instance_id)
+                                == Some(id)
+                                && self.candidates.is_empty()
+                            {
+                                self.selected_candidate = optimal_candidate_index(
+                                    &check.candidates,
+                                    &device.driver_version,
+                                );
                                 self.candidates = check.candidates.clone();
-                                self.selected_candidate = if self.candidates.is_empty() { None } else { Some(0) };
                                 self.candidates_for = id.clone();
                             }
                             self.checks.insert(id.clone(), check);
                         }
                         if !self.checking_updates {
-                            let updates = self.devices.iter().filter(|d| self.update_state(d) == UpdateState::UpdateAvailable).count();
-                            let missing = self.devices.iter().filter(|d| self.update_state(d) == UpdateState::Missing).count();
-                            let current = self.devices.iter().filter(|d| self.update_state(d) == UpdateState::UpToDate).count();
-                            self.log(format!("Automatic update check done: {} need update, {} missing, {} up to date", updates, missing, current));
-                            if self.filter == Filter::All && (updates > 0 || missing > 0) {
+                            let updates = self
+                                .devices
+                                .iter()
+                                .filter(|d| self.update_state(d) == UpdateState::UpdateAvailable)
+                                .count();
+                            let missing = self
+                                .devices
+                                .iter()
+                                .filter(|d| self.update_state(d) == UpdateState::Missing)
+                                .count();
+                            let current = self
+                                .devices
+                                .iter()
+                                .filter(|d| self.update_state(d) == UpdateState::UpToDate)
+                                .count();
+                            let unknown = self
+                                .devices
+                                .iter()
+                                .filter(|d| self.update_state(d) == UpdateState::UnknownVersion)
+                                .count();
+                            let outcome = classify_check_outcome(
+                                self.check_total,
+                                self.check_succeeded,
+                                self.check_failed,
+                            );
+                            self.check_outcome = Some(outcome);
+                            if self.check_failed > 0 {
+                                self.log(catalog::summarize_failures(
+                                    &self.check_fail_examples,
+                                    self.check_failed,
+                                ));
+                            }
+                            // Ringkasan wajib menyebut query yang
+                            // gagal. 0/0/0 dari puluhan HWID adalah
+                            // cek gagal, bukan tidak ada update.
+                            // Need update hanya kandidat optimal
+                            // aplikabel yang belum terpasang.
+                            match outcome {
+                                CheckOutcome::Complete => {
+                                    self.log(format!("Automatic update check done: {} need update (optimal applicable, not installed yet), {} missing, {} up to date/optimal, {} unknown version ({} of {} catalog queries succeeded, {} from 6-hour cache)", updates, missing, current, unknown, self.check_succeeded, self.check_total, self.check_cache_hits));
+                                }
+                                CheckOutcome::Incomplete => {
+                                    self.log(format!("Automatic update check INCOMPLETE: {} need update (optimal applicable, not installed yet), {} missing, {} up to date/optimal, {} unknown version, but {} of {} catalog queries FAILED ({} from 6-hour cache). Devices without an update shown may simply not have been checked.", updates, missing, current, unknown, self.check_failed, self.check_total, self.check_cache_hits));
+                                }
+                                CheckOutcome::Failed => {
+                                    self.log(format!("Automatic update check FAILED: {} of {} catalog queries failed, none succeeded. Update status is unknown; this does not mean there are no updates.", self.check_failed, self.check_total));
+                                }
+                            }
+                            if outcome == CheckOutcome::Complete
+                                && self.filter == Filter::All
+                                && (updates > 0 || missing > 0)
+                            {
                                 self.filter = Filter::Updates;
                             }
                         }
@@ -1062,6 +1420,24 @@ impl App {
                         }
                     }
                 }
+                WorkerEvent::InstallDone {
+                    instance_id,
+                    result,
+                } => {
+                    self.installing = None;
+                    self.pending_select_instance = Some(instance_id);
+                    match result {
+                        Ok(message) => {
+                            self.log(message.clone());
+                            self.action_result = Some((true, message));
+                        }
+                        Err(e) => {
+                            self.log(format!("Clean install FAILED: {}", e));
+                            self.action_result = Some((false, e));
+                        }
+                    }
+                    self.start_scan();
+                }
                 WorkerEvent::ExportDone { result } => {
                     self.exporting = false;
                     match result {
@@ -1095,7 +1471,6 @@ impl App {
         }
     }
 
-
     fn oem_view(&mut self, ui: &mut egui::Ui, palet: Palet, s: &'static lang::Strings) {
         ui.label(
             egui::RichText::new(s.oem_title)
@@ -1103,8 +1478,16 @@ impl App {
                 .family(egui::FontFamily::Monospace)
                 .color(palet.teks_redup),
         );
-        ui.label(egui::RichText::new(s.oem_intro).size(13.5).color(palet.teks_redup));
-        ui.label(egui::RichText::new(s.serial_note).size(12.5).color(palet.teks_redup));
+        ui.label(
+            egui::RichText::new(s.oem_intro)
+                .size(13.5)
+                .color(palet.teks_redup),
+        );
+        ui.label(
+            egui::RichText::new(s.serial_note)
+                .size(12.5)
+                .color(palet.teks_redup),
+        );
         ui.add_space(6.0);
         if !self.scanned {
             ui.label(egui::RichText::new(s.scan_first).color(palet.teks_redup));
@@ -1113,235 +1496,229 @@ impl App {
         let brand = oem::normalize_manufacturer(&self.system.manufacturer);
         let entries = oem::matching_entries(&self.system.manufacturer, &self.system.model);
         let support = oem::support_page(&brand);
-        egui::ScrollArea::vertical()
-            .id_salt("oem")
-            .show(ui, |ui| {
-                if entries.is_empty() {
-                    ui.label(
-                        egui::RichText::new(if support.is_some() {
-                            s.oem_no_entries
-                        } else {
-                            s.oem_unknown_brand
-                        })
-                        .color(palet.teks),
-                    );
-                    ui.add_space(6.0);
-                }
-                for entry in &entries {
-                    egui::Frame::new()
-                        .fill(palet.kartu)
-                        .stroke(egui::Stroke::new(1.0_f32, palet.garis))
-                        .corner_radius(2.0)
-                        .inner_margin(egui::Margin::same(14))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "{} {}",
-                                            entry.name, entry.version
-                                        ))
-                                        .size(16.0)
-                                        .strong()
-                                        .color(palet.teks),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "{} \u{00b7} {} {}",
-                                            if entry.model_pattern.is_empty() {
-                                                entry.brand.clone()
-                                            } else {
-                                                format!("{} {}", entry.brand, entry.model_pattern)
-                                            },
-                                            s.verified_label,
-                                            entry.verified
-                                        ))
-                                        .size(12.5)
-                                        .family(egui::FontFamily::Monospace)
-                                        .color(palet.teks_redup),
-                                    );
-                                });
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let downloaded =
-                                            self.oem_downloaded.get(&entry.name).cloned();
-                                        if let Some(path) = downloaded {
-                                            let confirm = self.confirm_run.as_deref()
-                                                == Some(entry.name.as_str());
-                                            let run_label = if confirm {
-                                                s.oem_confirm_run
-                                            } else {
-                                                s.oem_run_installer
-                                            };
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        egui::RichText::new(run_label)
-                                                            .color(egui::Color32::WHITE),
-                                                    )
-                                                    .fill(AKSI_UTAMA)
-                                                    .corner_radius(2.0)
-                                                    .min_size(egui::vec2(190.0, 40.0)),
-                                                )
-                                                .clicked()
-                                            {
-                                                if confirm {
-                                                    self.confirm_run = None;
-                                                    self.log(format!(
-                                                        "User runs OEM installer {}",
-                                                        path.display()
-                                                    ));
-                                                    #[cfg(windows)]
-                                                    {
-                                                        use std::os::windows::process::CommandExt;
-                                                        let _ = std::process::Command::new("cmd")
-                                                            .args([
-                                                                "/C",
-                                                                "start",
-                                                                "",
-                                                                &path.display().to_string(),
-                                                            ])
-                                                            .creation_flags(0x0800_0000)
-                                                            .spawn();
-                                                    }
-                                                    #[cfg(not(windows))]
-                                                    {
-                                                        let _ = std::process::Command::new(
-                                                            "xdg-open",
-                                                        )
-                                                        .arg(&path)
-                                                        .spawn();
-                                                    }
-                                                } else {
-                                                    self.confirm_run =
-                                                        Some(entry.name.clone());
-                                                }
-                                            }
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(s.oem_open_folder)
-                                                        .fill(palet.kontrol)
-                                                        .corner_radius(2.0)
-                                                        .min_size(egui::vec2(130.0, 40.0)),
-                                                )
-                                                .clicked()
-                                            {
-                                                if let Some(parent) = path.parent() {
-                                                    let parent = parent.to_path_buf();
-                                                    self.open_folder(&parent);
-                                                }
-                                            }
-                                        } else if entry.kind == "download" {
-                                            let busy = self.oem_downloading.as_deref()
-                                                == Some(entry.name.as_str());
-                                            let label =
-                                                if busy { s.oem_downloading } else { s.oem_download };
-                                            if ui
-                                                .add_enabled(
-                                                    self.oem_downloading.is_none(),
-                                                    egui::Button::new(
-                                                        egui::RichText::new(label)
-                                                            .color(egui::Color32::WHITE),
-                                                    )
-                                                    .fill(AKSEN)
-                                                    .corner_radius(2.0)
-                                                    .min_size(egui::vec2(150.0, 40.0)),
-                                                )
-                                                .clicked()
-                                            {
-                                                self.start_oem_download(entry.clone());
-                                            }
+        egui::ScrollArea::vertical().id_salt("oem").show(ui, |ui| {
+            if entries.is_empty() {
+                ui.label(
+                    egui::RichText::new(if support.is_some() {
+                        s.oem_no_entries
+                    } else {
+                        s.oem_unknown_brand
+                    })
+                    .color(palet.teks),
+                );
+                ui.add_space(6.0);
+            }
+            for entry in &entries {
+                egui::Frame::new()
+                    .fill(palet.kartu)
+                    .stroke(egui::Stroke::new(1.0_f32, palet.garis))
+                    .corner_radius(2.0)
+                    .inner_margin(egui::Margin::same(14))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} {}",
+                                        entry.name, entry.version
+                                    ))
+                                    .size(16.0)
+                                    .strong()
+                                    .color(palet.teks),
+                                );
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} \u{00b7} {} {}",
+                                        if entry.model_pattern.is_empty() {
+                                            entry.brand.clone()
                                         } else {
-                                            let label = if entry.kind == "store" {
-                                                s.oem_open_store
-                                            } else {
-                                                s.oem_open_page
-                                            };
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        egui::RichText::new(label)
-                                                            .color(egui::Color32::WHITE),
-                                                    )
-                                                    .fill(AKSEN)
-                                                    .corner_radius(2.0)
-                                                    .min_size(egui::vec2(190.0, 40.0)),
-                                                )
-                                                .clicked()
-                                            {
-                                                self.open_url(&entry.url.clone());
-                                            }
-                                        }
-                                    },
+                                            format!("{} {}", entry.brand, entry.model_pattern)
+                                        },
+                                        s.verified_label,
+                                        entry.verified
+                                    ))
+                                    .size(12.5)
+                                    .family(egui::FontFamily::Monospace)
+                                    .color(palet.teks_redup),
                                 );
                             });
-                            ui.add_space(4.0);
-                            ui.label(
-                                egui::RichText::new(if self.lang == Lang::Id {
-                                    &entry.risk_id
-                                } else {
-                                    &entry.risk_en
-                                })
-                                .size(13.0)
-                                .color(palet.teks_redup),
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let downloaded = self.oem_downloaded.get(&entry.name).cloned();
+                                    if let Some(path) = downloaded {
+                                        let confirm = self.confirm_run.as_deref()
+                                            == Some(entry.name.as_str());
+                                        let run_label = if confirm {
+                                            s.oem_confirm_run
+                                        } else {
+                                            s.oem_run_installer
+                                        };
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    egui::RichText::new(run_label)
+                                                        .color(egui::Color32::WHITE),
+                                                )
+                                                .fill(AKSI_UTAMA)
+                                                .corner_radius(2.0)
+                                                .min_size(egui::vec2(190.0, 40.0)),
+                                            )
+                                            .clicked()
+                                        {
+                                            if confirm {
+                                                self.confirm_run = None;
+                                                self.log(format!(
+                                                    "User runs OEM installer {}",
+                                                    path.display()
+                                                ));
+                                                #[cfg(windows)]
+                                                {
+                                                    use std::os::windows::process::CommandExt;
+                                                    let _ = std::process::Command::new("cmd")
+                                                        .args([
+                                                            "/C",
+                                                            "start",
+                                                            "",
+                                                            &path.display().to_string(),
+                                                        ])
+                                                        .creation_flags(0x0800_0000)
+                                                        .spawn();
+                                                }
+                                                #[cfg(not(windows))]
+                                                {
+                                                    let _ = std::process::Command::new("xdg-open")
+                                                        .arg(&path)
+                                                        .spawn();
+                                                }
+                                            } else {
+                                                self.confirm_run = Some(entry.name.clone());
+                                            }
+                                        }
+                                        if ui
+                                            .add(
+                                                egui::Button::new(s.oem_open_folder)
+                                                    .fill(palet.kontrol)
+                                                    .corner_radius(2.0)
+                                                    .min_size(egui::vec2(130.0, 40.0)),
+                                            )
+                                            .clicked()
+                                        {
+                                            if let Some(parent) = path.parent() {
+                                                let parent = parent.to_path_buf();
+                                                self.open_folder(&parent);
+                                            }
+                                        }
+                                    } else if entry.kind == "download" {
+                                        let busy = self.oem_downloading.as_deref()
+                                            == Some(entry.name.as_str());
+                                        let label = if busy {
+                                            s.oem_downloading
+                                        } else {
+                                            s.oem_download
+                                        };
+                                        if ui
+                                            .add_enabled(
+                                                self.oem_downloading.is_none(),
+                                                egui::Button::new(
+                                                    egui::RichText::new(label)
+                                                        .color(egui::Color32::WHITE),
+                                                )
+                                                .fill(AKSEN)
+                                                .corner_radius(2.0)
+                                                .min_size(egui::vec2(150.0, 40.0)),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.start_oem_download(entry.clone());
+                                        }
+                                    } else {
+                                        let label = if entry.kind == "store" {
+                                            s.oem_open_store
+                                        } else {
+                                            s.oem_open_page
+                                        };
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    egui::RichText::new(label)
+                                                        .color(egui::Color32::WHITE),
+                                                )
+                                                .fill(AKSEN)
+                                                .corner_radius(2.0)
+                                                .min_size(egui::vec2(190.0, 40.0)),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.open_url(&entry.url.clone());
+                                        }
+                                    }
+                                },
                             );
-                            if self.oem_downloaded.contains_key(&entry.name) {
-                                ui.label(
-                                    egui::RichText::new(s.oem_downloaded)
-                                        .size(12.5)
-                                        .color(HIJAU),
-                                );
-                            }
                         });
-                    ui.add_space(8.0);
-                }
-                if let Some(page) = &support {
-                    ui.horizontal(|ui| {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(if self.lang == Lang::Id {
+                                &entry.risk_id
+                            } else {
+                                &entry.risk_en
+                            })
+                            .size(13.0)
+                            .color(palet.teks_redup),
+                        );
+                        if self.oem_downloaded.contains_key(&entry.name) {
+                            ui.label(
+                                egui::RichText::new(s.oem_downloaded)
+                                    .size(12.5)
+                                    .color(HIJAU),
+                            );
+                        }
+                    });
+                ui.add_space(8.0);
+            }
+            if let Some(page) = &support {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(s.oem_open_support)
+                                .fill(palet.kontrol)
+                                .corner_radius(2.0)
+                                .min_size(egui::vec2(240.0, 40.0)),
+                        )
+                        .clicked()
+                    {
+                        self.open_url(&page.url.clone());
+                    }
+                    if !page.serial_url.is_empty() && !self.system.serial.is_empty() {
+                        let label = if self.confirm_serial {
+                            s.oem_confirm_serial
+                        } else {
+                            s.oem_open_support_serial
+                        };
                         if ui
                             .add(
-                                egui::Button::new(s.oem_open_support)
+                                egui::Button::new(label)
                                     .fill(palet.kontrol)
                                     .corner_radius(2.0)
-                                    .min_size(egui::vec2(240.0, 40.0)),
+                                    .min_size(egui::vec2(280.0, 40.0)),
                             )
                             .clicked()
                         {
-                            self.open_url(&page.url.clone());
-                        }
-                        if !page.serial_url.is_empty() && !self.system.serial.is_empty() {
-                            let label = if self.confirm_serial {
-                                s.oem_confirm_serial
+                            if self.confirm_serial {
+                                self.confirm_serial = false;
+                                let url = page.serial_url.replace("{serial}", &self.system.serial);
+                                self.log(
+                                    "User confirmed opening vendor support with serial".to_string(),
+                                );
+                                self.open_url(&url);
                             } else {
-                                s.oem_open_support_serial
-                            };
-                            if ui
-                                .add(
-                                    egui::Button::new(label)
-                                        .fill(palet.kontrol)
-                                        .corner_radius(2.0)
-                                        .min_size(egui::vec2(280.0, 40.0)),
-                                )
-                                .clicked()
-                            {
-                                if self.confirm_serial {
-                                    self.confirm_serial = false;
-                                    let url = page
-                                        .serial_url
-                                        .replace("{serial}", &self.system.serial);
-                                    self.log(
-                                        "User confirmed opening vendor support with serial"
-                                            .to_string(),
-                                    );
-                                    self.open_url(&url);
-                                } else {
-                                    self.confirm_serial = true;
-                                }
+                                self.confirm_serial = true;
                             }
                         }
-                    });
-                }
-            });
+                    }
+                });
+            }
+        });
     }
 
     fn visible_devices(&self) -> Vec<usize> {
@@ -1351,7 +1728,10 @@ impl App {
             .enumerate()
             .filter(|(_, d)| match self.filter {
                 Filter::All => true,
-                Filter::Updates => matches!(self.update_state(d), UpdateState::UpdateAvailable | UpdateState::Missing),
+                Filter::Updates => matches!(
+                    self.update_state(d),
+                    UpdateState::UpdateAvailable | UpdateState::Missing
+                ),
                 Filter::Problems => d.status != DeviceStatus::Ok,
                 Filter::Missing => self.update_state(d) == UpdateState::Missing,
                 Filter::UpToDate => self.update_state(d) == UpdateState::UpToDate,
@@ -1374,10 +1754,11 @@ impl App {
             UpdateState::Missing => 1,
             UpdateState::Checking => 2,
             UpdateState::CheckFailed => 3,
-            UpdateState::NoCatalog => 4,
-            UpdateState::NotChecked => 5,
-            UpdateState::Skipped => 6,
-            UpdateState::UpToDate => 7,
+            UpdateState::UnknownVersion => 4,
+            UpdateState::NoCatalog => 5,
+            UpdateState::NotChecked => 6,
+            UpdateState::Skipped => 7,
+            UpdateState::UpToDate => 8,
         };
         visible.sort_by(|a, b| {
             rank(self.update_state(&self.devices[*a]))
@@ -1405,18 +1786,33 @@ impl App {
         self.terang = terang;
         self.lang = if english { Lang::En } else { Lang::Id };
     }
-    pub fn set_view(&mut self, view: View) { self.view = view; }
-    pub fn system(&self) -> &SystemInfo { &self.system }
-    pub fn devices(&self) -> &[Device] { &self.devices }
-    pub fn scanned(&self) -> bool { self.scanned }
-    pub fn scanning(&self) -> bool { self.scanning }
+    pub fn set_view(&mut self, view: View) {
+        self.view = view;
+    }
+    pub fn system(&self) -> &SystemInfo {
+        &self.system
+    }
+    pub fn devices(&self) -> &[Device] {
+        &self.devices
+    }
+    pub fn scanned(&self) -> bool {
+        self.scanned
+    }
+    pub fn scanning(&self) -> bool {
+        self.scanning
+    }
     pub fn ui(&mut self, ctx: &egui::Context) {
         self.poll_events();
         if let Some(url) = self.pending_copy.take() {
             ctx.copy_text(url);
             self.action_result = Some((true, strings(self.lang).link_copied.to_string()));
         }
-        if self.scanning || self.searching || self.checking_updates || self.exporting || self.resolving_link.is_some() {
+        if self.scanning
+            || self.searching
+            || self.checking_updates
+            || self.exporting
+            || self.resolving_link.is_some()
+        {
             ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
         terapkan_tema(ctx, self.terang);
@@ -1425,10 +1821,7 @@ impl App {
         let warna_ikon = palet.teks;
 
         if self.logo.is_none() {
-            let image = egui::ColorImage::from_rgba_unmultiplied(
-                [LOGO_SIZE, LOGO_SIZE],
-                LOGO_RGBA,
-            );
+            let image = egui::ColorImage::from_rgba_unmultiplied([LOGO_SIZE, LOGO_SIZE], LOGO_RGBA);
             self.logo = Some(ctx.load_texture("logo", image, egui::TextureOptions::LINEAR));
         }
 
@@ -1511,7 +1904,7 @@ impl App {
 
         // ---------- Catatan bawah ----------
         egui::TopBottomPanel::bottom("catatan")
-            .exact_height(168.0)
+            .exact_height(72.0)
             .frame(
                 egui::Frame::new()
                     .fill(palet.latar)
@@ -1555,11 +1948,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 if cfg!(not(windows)) {
-                    ui.label(
-                        egui::RichText::new(s.demo_banner)
-                            .size(13.0)
-                            .color(KUNING),
-                    );
+                    ui.label(egui::RichText::new(s.demo_banner).size(13.0).color(KUNING));
                     ui.add_space(4.0);
                 }
                 // ----- Info PC -----
@@ -1618,13 +2007,27 @@ impl App {
                         .inner_margin(egui::Margin::symmetric(14, 10))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(if ok { s.action_success } else { s.action_failed }).size(13.0).strong().color(color));
-                                ui.label(egui::RichText::new(&message).size(13.5).color(palet.teks));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.small_button(s.dismiss).clicked() {
-                                        self.action_result = None;
-                                    }
-                                });
+                                ui.label(
+                                    egui::RichText::new(if ok {
+                                        s.action_success
+                                    } else {
+                                        s.action_failed
+                                    })
+                                    .size(13.0)
+                                    .strong()
+                                    .color(color),
+                                );
+                                ui.label(
+                                    egui::RichText::new(&message).size(13.5).color(palet.teks),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button(s.dismiss).clicked() {
+                                            self.action_result = None;
+                                        }
+                                    },
+                                );
                             });
                         });
                     ui.add_space(6.0);
@@ -1652,21 +2055,80 @@ impl App {
                                     .iter()
                                     .filter(|d| d.status != DeviceStatus::Ok)
                                     .count();
-                                let updates = self.devices.iter().filter(|d| self.update_state(d) == UpdateState::UpdateAvailable).count();
-                                let missing = self.devices.iter().filter(|d| self.update_state(d) == UpdateState::Missing).count();
-                                let current = self.devices.iter().filter(|d| self.update_state(d) == UpdateState::UpToDate).count();
+                                let updates = self
+                                    .devices
+                                    .iter()
+                                    .filter(|d| {
+                                        self.update_state(d) == UpdateState::UpdateAvailable
+                                    })
+                                    .count();
+                                let missing = self
+                                    .devices
+                                    .iter()
+                                    .filter(|d| self.update_state(d) == UpdateState::Missing)
+                                    .count();
+                                let current = self
+                                    .devices
+                                    .iter()
+                                    .filter(|d| self.update_state(d) == UpdateState::UpToDate)
+                                    .count();
                                 ui.label(
                                     egui::RichText::new(if self.checking_updates {
-                                        format!("{} {}/{}", s.checking_updates, self.check_done, self.check_total)
+                                        format!(
+                                            "{} {}/{}",
+                                            s.checking_updates, self.check_done, self.check_total
+                                        )
                                     } else {
-                                        format!("{} {} \u{00b7} {} {} \u{00b7} {} {} \u{00b7} {} {}", self.devices.len(), s.summary, updates, s.filter_updates.to_lowercase(), missing, s.filter_missing.to_lowercase(), current, s.filter_uptodate.to_lowercase())
+                                        format!(
+                                            "{} {} \u{00b7} {} {} \u{00b7} {} {} \u{00b7} {} {}",
+                                            self.devices.len(),
+                                            s.summary,
+                                            updates,
+                                            s.filter_updates.to_lowercase(),
+                                            missing,
+                                            s.filter_missing.to_lowercase(),
+                                            current,
+                                            s.filter_uptodate.to_lowercase()
+                                        )
                                     })
                                     .size(12.5)
-                                    .color(if updates > 0 { KUNING } else { palet.teks_redup }),
+                                    .color(if updates > 0 {
+                                        KUNING
+                                    } else {
+                                        palet.teks_redup
+                                    }),
                                 );
                                 let _ = problems;
                             }
                         });
+                        // Cek katalog yang gagal/tidak lengkap
+                        // wajib tampil sebagai gagal, bukan seolah
+                        // tidak ada update.
+                        if !self.checking_updates {
+                            match self.check_outcome {
+                                Some(CheckOutcome::Failed) => {
+                                    ui.label(
+                                        egui::RichText::new(s.catalog_check_failed_banner
+                                            .replacen("{}", &self.check_failed.to_string(), 1)
+                                            .replacen("{}", &self.check_total.to_string(), 1))
+                                        .size(12.5)
+                                        .strong()
+                                        .color(MERAH),
+                                    );
+                                }
+                                Some(CheckOutcome::Incomplete) => {
+                                    ui.label(
+                                        egui::RichText::new(s.catalog_check_incomplete_banner
+                                            .replacen("{}", &self.check_failed.to_string(), 1)
+                                            .replacen("{}", &self.check_total.to_string(), 1))
+                                        .size(12.5)
+                                        .strong()
+                                        .color(KUNING),
+                                    );
+                                }
+                                _ => {}
+                            }
+                        }
                         ui.horizontal_wrapped(|ui| {
                             for (filter, label) in [
                                 (Filter::All, s.filter_all),
@@ -1676,13 +2138,12 @@ impl App {
                                 (Filter::UpToDate, s.filter_uptodate),
                             ] {
                                 let selected = self.filter == filter;
-                                let text = egui::RichText::new(label).size(13.5).color(
-                                    if selected {
+                                let text =
+                                    egui::RichText::new(label).size(13.5).color(if selected {
                                         egui::Color32::WHITE
                                     } else {
                                         palet.teks
-                                    },
-                                );
+                                    });
                                 let button = egui::Button::new(text)
                                     .fill(if selected { AKSEN } else { palet.kontrol })
                                     .stroke(egui::Stroke::new(1.0_f32, palet.garis))
@@ -1706,16 +2167,14 @@ impl App {
                             .show(ui, |ui| {
                                 if !self.scanned {
                                     ui.label(
-                                        egui::RichText::new(s.scan_first)
-                                            .color(palet.teks_redup),
+                                        egui::RichText::new(s.scan_first).color(palet.teks_redup),
                                     );
                                     return;
                                 }
                                 let visible = self.sorted_visible();
                                 if visible.is_empty() {
                                     ui.label(
-                                        egui::RichText::new(s.no_devices)
-                                            .color(palet.teks_redup),
+                                        egui::RichText::new(s.no_devices).color(palet.teks_redup),
                                     );
                                 }
                                 for index in visible {
@@ -1742,20 +2201,40 @@ impl App {
                                         ),
                                         egui::StrokeKind::Inside,
                                     );
-                                    let (status_text, status_color, ikon) =
-                                        match self.update_state(device) {
-                                            UpdateState::UpdateAvailable => (s.update_available, KUNING, Ikon::Peringatan),
-                                            UpdateState::Missing => (s.status_missing, MERAH, Ikon::Peringatan),
-                                            UpdateState::UpToDate => (s.up_to_date, HIJAU, Ikon::Centang),
-                                            UpdateState::Checking => (s.checking_updates, palet.teks_redup, Ikon::Pindai),
-                                            UpdateState::NoCatalog => (s.no_catalog, palet.teks_redup, Ikon::Centang),
-                                            UpdateState::CheckFailed => (s.check_failed, MERAH, Ikon::Peringatan),
-                                            _ => match device.status {
-                                                DeviceStatus::Ok => (s.status_ok, HIJAU, Ikon::Centang),
-                                                DeviceStatus::Problem => (s.status_problem, KUNING, Ikon::Peringatan),
-                                                DeviceStatus::MissingDriver => (s.status_missing, MERAH, Ikon::Peringatan),
-                                            },
-                                        };
+                                    let (status_text, status_color, ikon) = match self
+                                        .update_state(device)
+                                    {
+                                        UpdateState::UpdateAvailable => {
+                                            (s.update_available, KUNING, Ikon::Peringatan)
+                                        }
+                                        UpdateState::Missing => {
+                                            (s.status_missing, MERAH, Ikon::Peringatan)
+                                        }
+                                        UpdateState::UpToDate => {
+                                            (s.up_to_date, HIJAU, Ikon::Centang)
+                                        }
+                                        UpdateState::Checking => {
+                                            (s.checking_updates, palet.teks_redup, Ikon::Pindai)
+                                        }
+                                        UpdateState::NoCatalog => {
+                                            (s.no_catalog, palet.teks_redup, Ikon::Centang)
+                                        }
+                                        UpdateState::CheckFailed => {
+                                            (s.check_failed, MERAH, Ikon::Peringatan)
+                                        }
+                                        UpdateState::UnknownVersion => {
+                                            (s.unknown_version, KUNING, Ikon::Peringatan)
+                                        }
+                                        _ => match device.status {
+                                            DeviceStatus::Ok => (s.status_ok, HIJAU, Ikon::Centang),
+                                            DeviceStatus::Problem => {
+                                                (s.status_problem, KUNING, Ikon::Peringatan)
+                                            }
+                                            DeviceStatus::MissingDriver => {
+                                                (s.status_missing, MERAH, Ikon::Peringatan)
+                                            }
+                                        },
+                                    };
                                     let icon_rect = egui::Rect::from_center_size(
                                         egui::pos2(rect.left() + 24.0, rect.center().y),
                                         egui::vec2(20.0, 20.0),
@@ -1766,17 +2245,19 @@ impl App {
                                         egui::pos2(rect.left() + 44.0, rect.top() + 18.0),
                                         egui::Align2::LEFT_CENTER,
                                         name,
-                                        egui::FontId::new(
-                                            14.5,
-                                            egui::FontFamily::Proportional,
-                                        ),
+                                        egui::FontId::new(14.5, egui::FontFamily::Proportional),
                                         palet.teks,
                                     );
-                                    let available = self.checks.get(&device.instance_id)
+                                    let available = self
+                                        .checks
+                                        .get(&device.instance_id)
                                         .and_then(|c| c.candidates.first())
                                         .map(|c| c.version.clone())
                                         .unwrap_or_default();
-                                    let version_text = if self.update_state(device) == UpdateState::UpdateAvailable && !available.is_empty() {
+                                    let version_text = if self.update_state(device)
+                                        == UpdateState::UpdateAvailable
+                                        && !available.is_empty()
+                                    {
                                         format!("{} -> {}", device.driver_version, available)
                                     } else if device.driver_version.is_empty() {
                                         s.none_label.to_string()
@@ -1803,9 +2284,21 @@ impl App {
                                     if resp.clicked() && self.selected != Some(index) {
                                         self.selected = Some(index);
                                         let id = self.devices[index].instance_id.clone();
-                                        self.candidates = self.checks.get(&id).map(|c| c.candidates.clone()).unwrap_or_default();
-                                        self.selected_candidate = if self.candidates.is_empty() { None } else { Some(0) };
-                                        self.candidates_for = if self.candidates.is_empty() { String::new() } else { id };
+                                        self.candidates = self
+                                            .checks
+                                            .get(&id)
+                                            .map(|c| c.candidates.clone())
+                                            .unwrap_or_default();
+                                        self.selected_candidate = if self.candidates.is_empty() {
+                                            None
+                                        } else {
+                                            Some(0)
+                                        };
+                                        self.candidates_for = if self.candidates.is_empty() {
+                                            String::new()
+                                        } else {
+                                            id
+                                        };
                                     }
                                     ui.add_space(6.0);
                                 }
@@ -1818,11 +2311,36 @@ impl App {
 
                     // ----- Kanan: detail dan kandidat -----
                     ui.vertical(|ui| {
-                        let Some(device) = self
-                            .selected
-                            .and_then(|i| self.devices.get(i))
-                            .cloned()
+                        let Some(device) = self.selected.and_then(|i| self.devices.get(i)).cloned()
                         else {
+                            // Baris aksi tetap tampil walau belum ada
+                            // device terpilih, kedua tombol nonaktif.
+                            ui.horizontal(|ui| {
+                                let find = egui::Button::new(
+                                    egui::RichText::new(s.find_driver)
+                                        .size(14.5)
+                                        .color(egui::Color32::WHITE),
+                                )
+                                .fill(AKSEN)
+                                .corner_radius(2.0)
+                                .min_size(egui::vec2(170.0, 42.0));
+                                ui.add_enabled(false, find);
+                                let clean = egui::Button::new(
+                                    egui::RichText::new(s.clean_install)
+                                        .size(14.5)
+                                        .color(egui::Color32::WHITE),
+                                )
+                                .fill(AKSI_UTAMA)
+                                .corner_radius(2.0)
+                                .min_size(egui::vec2(320.0, 42.0));
+                                ui.add_enabled(false, clean);
+                            });
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new(s.clean_no_candidate)
+                                    .size(12.5)
+                                    .color(palet.teks_redup),
+                            );
                             ui.label(
                                 egui::RichText::new(s.pick_device).color(palet.teks_redup),
                             );
@@ -1870,13 +2388,23 @@ impl App {
                         ui.label(format!(
                             "{}: {}    {}: {}",
                             s.inf_label,
-                            if device.inf_name.is_empty() { kosong } else { &device.inf_name },
+                            if device.inf_name.is_empty() {
+                                kosong
+                            } else {
+                                &device.inf_name
+                            },
                             s.class_label,
-                            if device.class.is_empty() { kosong } else { &device.class },
+                            if device.class.is_empty() {
+                                kosong
+                            } else {
+                                &device.class
+                            },
                         ));
                         {
                             let state = self.update_state(&device);
-                            let available = self.checks.get(&device.instance_id)
+                            let available = self
+                                .checks
+                                .get(&device.instance_id)
                                 .and_then(|c| c.candidates.first())
                                 .map(|c| format!("{} ({})", c.version, c.date))
                                 .unwrap_or_else(|| kosong.to_string());
@@ -1887,10 +2415,31 @@ impl App {
                                 UpdateState::Checking => (s.checking_updates, palet.teks_redup),
                                 UpdateState::NoCatalog => (s.no_catalog, palet.teks_redup),
                                 UpdateState::CheckFailed => (s.check_failed, MERAH),
+                                UpdateState::UnknownVersion => (s.unknown_version, KUNING),
                                 _ => (s.not_checked, palet.teks_redup),
                             };
-                            ui.label(egui::RichText::new(format!("{} \u{00b7} {}: {} \u{00b7} {}: {}", label, s.installed_label, if device.driver_version.is_empty() { kosong } else { &device.driver_version }, s.available_label, available)).size(13.5).strong().color(color));
-                            ui.label(egui::RichText::new(s.auto_check_note).size(12.5).color(palet.teks_redup));
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} \u{00b7} {}: {} \u{00b7} {}: {}",
+                                    label,
+                                    s.installed_label,
+                                    if device.driver_version.is_empty() {
+                                        kosong
+                                    } else {
+                                        &device.driver_version
+                                    },
+                                    s.available_label,
+                                    available
+                                ))
+                                .size(13.5)
+                                .strong()
+                                .color(color),
+                            );
+                            ui.label(
+                                egui::RichText::new(s.auto_check_note)
+                                    .size(12.5)
+                                    .color(palet.teks_redup),
+                            );
                         }
                         ui.label(
                             egui::RichText::new(s.hardware_id)
@@ -1899,14 +2448,42 @@ impl App {
                                 .color(palet.teks_redup),
                         );
                         ui.label(
-                            egui::RichText::new(
-                                device.primary_hwid().unwrap_or(kosong),
-                            )
-                            .size(12.5)
-                            .family(egui::FontFamily::Monospace)
-                            .color(palet.teks),
+                            egui::RichText::new(device.primary_hwid().unwrap_or(kosong))
+                                .size(12.5)
+                                .family(egui::FontFamily::Monospace)
+                                .color(palet.teks),
                         );
                         ui.add_space(4.0);
+                        // Baris aksi: Find driver dan Download and
+                        // clean install berdampingan, selalu terlihat
+                        // di 1366x768 tanpa scroll panel detail.
+                        let selected_candidate = self
+                            .selected_candidate
+                            .and_then(|i| self.candidates.get(i))
+                            .cloned();
+                        let clean_state = clean_install_button_state(
+                            selected_candidate.is_some(),
+                            selected_candidate
+                                .as_ref()
+                                .map(|c| {
+                                    c.rejected_reason.is_none()
+                                        && clean_install_available(
+                                            device.status,
+                                            &device.driver_version,
+                                            &c.version,
+                                        )
+                                })
+                                .unwrap_or(false),
+                            installed_version_unknown(device.status, &device.driver_version),
+                            self.installing.as_deref() == Some(device.instance_id.as_str()),
+                            selected_candidate
+                                .as_ref()
+                                .map(|c| {
+                                    self.confirm_install.as_deref()
+                                        == Some(c.update_id.as_str())
+                                })
+                                .unwrap_or(false),
+                        );
                         ui.horizontal(|ui| {
                             let label = if self.searching {
                                 s.finding
@@ -1920,19 +2497,136 @@ impl App {
                             )
                             .fill(AKSEN)
                             .corner_radius(2.0)
-                            .min_size(egui::vec2(220.0, 40.0));
-                            if ui
-                                .add_enabled(!self.searching, button)
-                                .clicked()
-                            {
+                            .min_size(egui::vec2(170.0, 42.0));
+                            if ui.add_enabled(!self.searching, button).clicked() {
                                 self.start_search();
                             }
-                            ui.label(
-                                egui::RichText::new(s.manual_note)
+                            let clean_label = if clean_state == CleanInstallButton::Installing {
+                                s.clean_installing
+                            } else {
+                                s.clean_install
+                            };
+                            let clean_button = egui::Button::new(
+                                egui::RichText::new(clean_label)
+                                    .size(14.5)
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(AKSI_UTAMA)
+                            .corner_radius(2.0)
+                            .min_size(egui::vec2(320.0, 42.0));
+                            if ui
+                                .add_enabled(
+                                    clean_state == CleanInstallButton::Ready
+                                        && self.installing.is_none(),
+                                    clean_button,
+                                )
+                                .clicked()
+                            {
+                                if let Some(candidate) = &selected_candidate {
+                                    self.confirm_install = Some(candidate.update_id.clone());
+                                }
+                            }
+                        });
+                        match clean_state {
+                            CleanInstallButton::DisabledNoCandidate => {
+                                ui.label(
+                                    egui::RichText::new(if self.candidates.is_empty() {
+                                        s.clean_no_candidate
+                                    } else {
+                                        s.clean_pick_candidate
+                                    })
                                     .size(12.5)
                                     .color(palet.teks_redup),
-                            );
-                        });
+                                );
+                            }
+                            CleanInstallButton::DisabledNotNewer => {
+                                let rejected = selected_candidate
+                                    .as_ref()
+                                    .map(|c| c.rejected_reason.is_some())
+                                    .unwrap_or(false);
+                                ui.label(
+                                    egui::RichText::new(if rejected {
+                                        s.clean_not_applicable
+                                    } else {
+                                        s.clean_unavailable
+                                    })
+                                    .size(12.5)
+                                    .color(KUNING),
+                                );
+                            }
+                            CleanInstallButton::DisabledUnknownVersion => {
+                                ui.label(
+                                    egui::RichText::new(s.clean_unknown_version)
+                                        .size(12.5)
+                                        .color(KUNING),
+                                );
+                            }
+                            CleanInstallButton::Installing => {
+                                ui.label(
+                                    egui::RichText::new(s.clean_installing)
+                                        .size(13.5)
+                                        .strong()
+                                        .color(KUNING),
+                                );
+                            }
+                            CleanInstallButton::Confirming => {
+                                if let Some(candidate) = &selected_candidate {
+                                    let critical =
+                                        install::is_critical(&device.class, &device.name);
+                                    ui.label(
+                                        egui::RichText::new(if critical {
+                                            s.clean_warning_critical
+                                        } else if install::is_software_component(&device) {
+                                            s.clean_warning_component
+                                        } else {
+                                            s.clean_warning
+                                        })
+                                        .size(12.5)
+                                        .color(if critical { MERAH } else { palet.teks }),
+                                    );
+                                    ui.horizontal(|ui| {
+                                        let confirm = egui::Button::new(
+                                            egui::RichText::new(s.clean_confirm)
+                                                .size(14.5)
+                                                .color(egui::Color32::WHITE),
+                                        )
+                                        .fill(MERAH)
+                                        .corner_radius(2.0)
+                                        .min_size(egui::vec2(240.0, 42.0));
+                                        if ui
+                                            .add_enabled(self.installing.is_none(), confirm)
+                                            .clicked()
+                                        {
+                                            self.start_clean_install(
+                                                device.clone(),
+                                                candidate.clone(),
+                                            );
+                                        }
+                                        let cancel = egui::Button::new(s.clean_cancel)
+                                            .fill(palet.kontrol)
+                                            .stroke(egui::Stroke::new(1.0_f32, palet.garis))
+                                            .corner_radius(2.0)
+                                            .min_size(egui::vec2(120.0, 42.0));
+                                        if ui.add(cancel).clicked() {
+                                            self.confirm_install = None;
+                                        }
+                                    });
+                                }
+                            }
+                            CleanInstallButton::Ready => {
+                                ui.label(
+                                    egui::RichText::new(
+                                        if install::is_software_component(&device) {
+                                            s.manual_note_component
+                                        } else {
+                                            s.manual_note
+                                        },
+                                    )
+                                    .size(12.0)
+                                    .color(palet.teks_redup),
+                                );
+                            }
+                        }
                         ui.add_space(6.0);
                         ui.label(
                             egui::RichText::new(s.candidates)
@@ -1940,7 +2634,7 @@ impl App {
                                 .family(egui::FontFamily::Monospace)
                                 .color(palet.teks_redup),
                         );
-                        let cand_height = (ui.available_height() - 150.0).max(100.0);
+                        let cand_height = candidate_list_height(ui.available_height());
                         egui::ScrollArea::vertical()
                             .id_salt("kandidat")
                             .max_height(cand_height)
@@ -2000,13 +2694,17 @@ impl App {
                                         egui::pos2(rect.left() + 48.0, rect.top() + 16.0),
                                         egui::Align2::LEFT_CENTER,
                                         truncate(&cand.title, 62),
-                                        egui::FontId::new(
-                                            14.5,
-                                            egui::FontFamily::Proportional,
-                                        ),
+                                        egui::FontId::new(14.5, egui::FontFamily::Proportional),
                                         palet.teks,
                                     );
-                                    let relasi = if device.driver_version.is_empty() {
+                                    let relasi = if cand.rejected_reason.is_some() {
+                                        format!(" \u{00b7} {}", s.not_applicable_label)
+                                    } else if installed_version_unknown(
+                                        device.status,
+                                        &device.driver_version,
+                                    ) {
+                                        format!(" \u{00b7} {}", s.installed_unknown)
+                                    } else if device.driver_version.is_empty() {
                                         String::new()
                                     } else if compare_versions(
                                         &cand.version,
@@ -2030,17 +2728,27 @@ impl App {
                                         egui::FontId::new(12.5, egui::FontFamily::Monospace),
                                         palet.teks_redup,
                                     );
-                                    let products = if cand.mentions_windows10() {
+                                    let products = if let Some(reason) =
+                                        &cand.rejected_reason
+                                    {
+                                        truncate(reason, 92)
+                                    } else if cand.mentions_windows10() {
                                         truncate(&cand.products, 78)
                                     } else {
-                                        format!("{} \u{00b7} {}", s.win11_warning, truncate(&cand.products, 40))
+                                        format!(
+                                            "{} \u{00b7} {}",
+                                            s.win11_warning,
+                                            truncate(&cand.products, 40)
+                                        )
                                     };
                                     ui.painter().text(
                                         egui::pos2(rect.left() + 48.0, rect.top() + 58.0),
                                         egui::Align2::LEFT_CENTER,
                                         products,
                                         egui::FontId::new(12.0, egui::FontFamily::Proportional),
-                                        if cand.mentions_windows10() {
+                                        if cand.rejected_reason.is_some() {
+                                            MERAH
+                                        } else if cand.mentions_windows10() {
                                             palet.teks_redup
                                         } else {
                                             KUNING
@@ -2093,9 +2801,13 @@ impl App {
                                     }
                                 });
                             } else {
-                                let resolving =
-                                    self.resolving_link.as_deref() == Some(candidate.update_id.as_str());
-                                let label = if resolving { s.getting_link } else { s.copy_link };
+                                let resolving = self.resolving_link.as_deref()
+                                    == Some(candidate.update_id.as_str());
+                                let label = if resolving {
+                                    s.getting_link
+                                } else {
+                                    s.copy_link
+                                };
                                 let button = egui::Button::new(
                                     egui::RichText::new(label)
                                         .size(14.5)
@@ -2113,22 +2825,35 @@ impl App {
                             }
                         }
                         ui.label(
-                            egui::RichText::new(s.manual_note)
-                                .size(12.0)
-                                .color(palet.teks_redup),
+                            egui::RichText::new(
+                                if install::is_software_component(&device) {
+                                    s.manual_note_component
+                                } else {
+                                    s.manual_note
+                                },
+                            )
+                            .size(12.0)
+                            .color(palet.teks_redup),
                         );
                     });
                 });
             });
-
     }
 }
 
 fn t_driver_title(lang: Lang) -> &'static str {
-    if lang == Lang::En { "DRIVER" } else { "DRIVER" }
+    if lang == Lang::En {
+        "DRIVER"
+    } else {
+        "DRIVER"
+    }
 }
 fn t_oem_title(lang: Lang) -> &'static str {
-    if lang == Lang::En { "OEM APPS" } else { "APLIKASI OEM" }
+    if lang == Lang::En {
+        "OEM APPS"
+    } else {
+        "APLIKASI OEM"
+    }
 }
 
 fn truncate(text: &str, max_chars: usize) -> String {
@@ -2139,7 +2864,6 @@ fn truncate(text: &str, max_chars: usize) -> String {
         format!("{}\u{2026}", cut.trim_end())
     }
 }
-
 
 #[cfg(test)]
 mod export_tests {
@@ -2169,6 +2893,9 @@ mod export_tests {
             version: "12.0.6000.1905".into(),
             size_bytes: 4276881,
             download_url: None,
+            matched_hwid: String::new(),
+            specificity: 0,
+            rejected_reason: None,
         };
         let rows = vec![ExportRow {
             device,
@@ -2184,6 +2911,7 @@ mod export_tests {
         assert!(text.contains("[Update available] Realtek Audio Effects Component"));
         assert!(text.contains("Installed: 11.0.6000.1062"));
         assert!(text.contains("Candidate: 12.0.6000.1905"));
-        assert!(text.contains("Download link: https://catalog.s.download.windowsupdate.com/example.cab"));
+        assert!(text
+            .contains("Download link: https://catalog.s.download.windowsupdate.com/example.cab"));
     }
 }

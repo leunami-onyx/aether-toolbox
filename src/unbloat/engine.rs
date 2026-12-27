@@ -25,7 +25,14 @@ pub fn build_plan(
     restore_point: bool,
     detected_selected: &[DetectedApp],
 ) -> Vec<PlanItem> {
-    build_plan_internal(None, selected, update_mode, versi, restore_point, detected_selected)
+    build_plan_internal(
+        None,
+        selected,
+        update_mode,
+        versi,
+        restore_point,
+        detected_selected,
+    )
 }
 
 /// Rencana hanya untuk satu kategori yang sedang dibuka. Item
@@ -100,7 +107,8 @@ fn build_plan_internal(
     if restore_point {
         plan.push(PlanItem {
             id: "restore-point".to_string(),
-            name: crate::unbloat::lang::t("Create a restore point", "Buat restore point").to_string(),
+            name: crate::unbloat::lang::t("Create a restore point", "Buat restore point")
+                .to_string(),
             commands: vec![restore_point_command()],
             is_restore_point: true,
         });
@@ -109,7 +117,11 @@ fn build_plan_internal(
     if ada_explorer {
         plan.push(PlanItem {
             id: "restart-explorer".to_string(),
-            name: crate::unbloat::lang::t("Restart Explorer so tweaks apply immediately", "Mulai ulang Explorer agar tweak langsung berlaku").to_string(),
+            name: crate::unbloat::lang::t(
+                "Restart Explorer so tweaks apply immediately",
+                "Mulai ulang Explorer agar tweak langsung berlaku",
+            )
+            .to_string(),
             commands: vec![explorer_restart_command()],
             is_restore_point: false,
         });
@@ -142,7 +154,11 @@ pub fn plan_item_aksi(action: &Action) -> PlanItem {
 /// Program Files, dan apa pun di bawah folder Windows ditolak,
 /// supaya proses aplikasi lain tidak ikut mati.
 pub fn folder_instal_aman(folder: &str) -> bool {
-    let f = folder.trim().trim_matches('"').trim().trim_end_matches('\\');
+    let f = folder
+        .trim()
+        .trim_matches('"')
+        .trim()
+        .trim_end_matches('\\');
     let rendah = f.to_lowercase();
     // Harus path drive absolut, misalnya C:\Program Files\Dropbox.
     let bytes = rendah.as_bytes();
@@ -176,7 +192,9 @@ pub fn nama_exe_utama(app: &DetectedApp) -> Option<String> {
     fn basename_exe(path: &str) -> Option<String> {
         let bersih = path.trim().trim_matches('"').trim();
         let nama = bersih.rsplit('\\').next()?.trim();
-        let nama = nama.strip_suffix(".exe").or_else(|| nama.strip_suffix(".EXE"))?;
+        let nama = nama
+            .strip_suffix(".exe")
+            .or_else(|| nama.strip_suffix(".EXE"))?;
         if nama.is_empty() {
             None
         } else {
@@ -198,8 +216,18 @@ pub fn nama_exe_utama(app: &DetectedApp) -> Option<String> {
         })?;
     let rendah = kandidat.to_lowercase();
     const GENERIK: &[&str] = &[
-        "unins", "uninstall", "setup", "install", "msiexec", "update", "updater", "helper",
-        "launcher", "bootstrap", "vcredist", "dxsetup",
+        "unins",
+        "uninstall",
+        "setup",
+        "install",
+        "msiexec",
+        "update",
+        "updater",
+        "helper",
+        "launcher",
+        "bootstrap",
+        "vcredist",
+        "dxsetup",
     ];
     if GENERIK.iter().any(|g| rendah.starts_with(g)) {
         return None;
@@ -277,7 +305,11 @@ pub fn plan_item_terdeteksi(app: &DetectedApp) -> PlanItem {
     commands.push(app.uninstall_command.clone());
     PlanItem {
         id: format!("pihak-ketiga:{}", app.name),
-        name: format!("{}: {}", crate::unbloat::lang::t("Remove third-party app", "Hapus aplikasi pihak ketiga"), app.name),
+        name: format!(
+            "{}: {}",
+            crate::unbloat::lang::t("Remove third-party app", "Hapus aplikasi pihak ketiga"),
+            app.name
+        ),
         commands,
         is_restore_point: false,
     }
@@ -303,7 +335,10 @@ pub fn plan_as_text(plan: &[PlanItem]) -> String {
         out.push('\n');
     }
     if plan.is_empty() {
-        out.push_str(crate::unbloat::lang::t("No actions selected.", "Tidak ada tindakan yang dipilih."));
+        out.push_str(crate::unbloat::lang::t(
+            "No actions selected.",
+            "Tidak ada tindakan yang dipilih.",
+        ));
     }
     out
 }
@@ -312,9 +347,17 @@ pub fn plan_as_text(plan: &[PlanItem]) -> String {
 pub enum EngineEvent {
     Log(String),
     ItemStarted(String),
-    ItemDone { id: String, name: String, ok: bool },
+    ItemDone {
+        id: String,
+        name: String,
+        ok: bool,
+    },
     RestorePointFailed(String),
-    Finished { ok: usize, gagal: usize, dibatalkan: bool },
+    Finished {
+        ok: usize,
+        gagal: usize,
+        dibatalkan: bool,
+    },
 }
 
 /// Cap waktu lokal untuk log. Di Windows offset zona waktu dibaca
@@ -595,10 +638,7 @@ fn jalankan_perintah(cmd: &str) -> (bool, String) {
                     Ok(_) => {}
                     Err(e) => {
                         semua_ok = false;
-                        keluaran.push_str(&format!(
-                            "Gagal menjalankan {}: {}\n",
-                            argv[1], e
-                        ));
+                        keluaran.push_str(&format!("Gagal menjalankan {}: {}\n", argv[1], e));
                     }
                 }
                 continue;
@@ -686,11 +726,7 @@ fn jalankan_item(item: &PlanItem, tx: &Sender<EngineEvent>) -> bool {
 /// Jalankan rencana di thread saat ini (panggil dari thread latar).
 /// Bila restore point gagal, kirim RestorePointFailed lalu tunggu
 /// jawaban lewat `lanjut_rx`: true lanjut, false batal.
-pub fn run_plan(
-    plan: Vec<PlanItem>,
-    tx: Sender<EngineEvent>,
-    lanjut_rx: Receiver<bool>,
-) {
+pub fn run_plan(plan: Vec<PlanItem>, tx: Sender<EngineEvent>, lanjut_rx: Receiver<bool>) {
     let mut ok = 0usize;
     let mut gagal = 0usize;
     tulis_log_file("=== Unbloat mulai menerapkan perubahan ===");
@@ -854,7 +890,14 @@ mod tests {
     #[test]
     fn rencana_update_dan_tanpa_restore() {
         let selected = HashSet::new();
-        let plan = build_plan_kategori(Category::Update, &selected, UpdateMode::FullyOff, None, false, &[]);
+        let plan = build_plan_kategori(
+            Category::Update,
+            &selected,
+            UpdateMode::FullyOff,
+            None,
+            false,
+            &[],
+        );
         assert_eq!(plan.len(), 1);
         assert_eq!(plan[0].id, "windows-update");
         assert!(plan[0]
@@ -950,7 +993,11 @@ mod tests {
         assert!(matikan.contains("sebelum uninstall Dropbox"));
         // Pengaman kedua: proses inti dan Unbloat sendiri terlindung.
         for terlindung in ["'explorer'", "'csrss'", "'lsass'", "'svchost'", "'unbloat'"] {
-            assert!(matikan.contains(terlindung), "tidak terlindung: {}", terlindung);
+            assert!(
+                matikan.contains(terlindung),
+                "tidak terlindung: {}",
+                terlindung
+            );
         }
         assert_eq!(item.commands[1], app.uninstall_command);
         // Folder bersama atau folder Windows tidak pernah dipakai
@@ -1102,14 +1149,8 @@ mod tests {
     fn rencana_kategori_kosong_bila_tidak_ada_yang_dicentang() {
         let selected: HashSet<String> = ["candy-crush"].iter().map(|s| s.to_string()).collect();
         for kategori in [Category::Privasi, Category::Layanan, Category::Explorer] {
-            let plan = build_plan_kategori(
-                kategori,
-                &selected,
-                UpdateMode::Normal,
-                None,
-                true,
-                &[],
-            );
+            let plan =
+                build_plan_kategori(kategori, &selected, UpdateMode::Normal, None, true, &[]);
             assert!(plan.is_empty(), "kategori {:?}", kategori);
         }
     }
@@ -1220,10 +1261,7 @@ mod tests {
         let bagian = pisah_rantai(&explorer_restart_command());
         assert_eq!(
             bagian,
-            vec![
-                "taskkill.exe /f /im explorer.exe",
-                "start explorer.exe",
-            ]
+            vec!["taskkill.exe /f /im explorer.exe", "start explorer.exe",]
         );
         // Ampersand di dalam skrip PowerShell tidak memecah rantai.
         let ps = "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"A; B & C\"";

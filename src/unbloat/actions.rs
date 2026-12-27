@@ -100,9 +100,9 @@ impl Tier {
 fn tier_for(id: &str, risk: Risk) -> Tier {
     match id {
         // Berat, berjalan di latar, aman dibuang.
-        "teams-consumer" | "clipchamp" | "widgets" | "copilot-app" | "dev-home"
-        | "office-hub" | "skype" | "spotify-stub" | "tiktok" | "solitaire"
-        | "bing-news" | "diagtrack" | "sysmain" | "cortana-app" => Tier::Wajib,
+        "teams-consumer" | "clipchamp" | "widgets" | "copilot-app" | "dev-home" | "office-hub"
+        | "skype" | "spotify-stub" | "tiktok" | "solitaire" | "bing-news" | "diagtrack"
+        | "sysmain" | "cortana-app" => Tier::Wajib,
         "spooler" | "xbox-overlay" | "xbox-services" | "wsearch" | "background-apps" => {
             Tier::HatiHati
         }
@@ -138,9 +138,11 @@ impl Action {
 
     /// Nama aplikasi tanpa awalan "Hapus ", untuk dialog konfirmasi.
     pub fn nama_aplikasi(&self) -> &str {
-        self.name.strip_prefix("Hapus ").or_else(|| self.name.strip_prefix("Remove ")).unwrap_or(&self.name)
+        self.name
+            .strip_prefix("Hapus ")
+            .or_else(|| self.name.strip_prefix("Remove "))
+            .unwrap_or(&self.name)
     }
-
 }
 
 fn ps(script: &str) -> String {
@@ -591,9 +593,7 @@ pub fn edge_commands() -> Vec<String> {
 /// banyak aplikasi bergantung padanya.
 pub fn webview2_commands() -> Vec<String> {
     let mut commands = Vec::new();
-    if let Some(matikan) =
-        perintah_matikan_proses("WebView2 Runtime", &["msedgewebview2"])
-    {
+    if let Some(matikan) = perintah_matikan_proses("WebView2 Runtime", &["msedgewebview2"]) {
         commands.push(matikan);
     }
     commands.push(ps(
@@ -629,46 +629,229 @@ pub fn catalog() -> Vec<Action> {
     // ---------- Bloatware ----------
     // Semua manual: tidak ada yang tercentang saat aplikasi dibuka,
     // badge tier yang menjadi panduan rekomendasi.
-    v.push(appx("candy-crush", "Candy Crush Saga", &["king.com.CandyCrushSaga"], Risk::Aman));
-    v.push(appx("candy-soda", "Candy Crush Soda Saga", &["king.com.CandyCrushSodaSaga"], Risk::Aman));
-    v.push(appx("bubble-witch", "Bubble Witch 3 Saga", &["king.com.BubbleWitch3Saga"], Risk::Aman));
-    v.push(appx("spotify-stub", "Spotify (bawaan)", &["SpotifyAB.SpotifyMusic"], Risk::Aman));
+    v.push(appx(
+        "candy-crush",
+        "Candy Crush Saga",
+        &["king.com.CandyCrushSaga"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "candy-soda",
+        "Candy Crush Soda Saga",
+        &["king.com.CandyCrushSodaSaga"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "bubble-witch",
+        "Bubble Witch 3 Saga",
+        &["king.com.BubbleWitch3Saga"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "spotify-stub",
+        "Spotify (bawaan)",
+        &["SpotifyAB.SpotifyMusic"],
+        Risk::Aman,
+    ));
     v.push(appx("tiktok", "TikTok (bawaan)", &["TikTok"], Risk::Aman));
-    v.push(appx("clipchamp", "Clipchamp", &["Clipchamp.Clipchamp"], Risk::Aman));
-    v.push(appx("teams-consumer", "Microsoft Teams versi konsumen", &["MicrosoftTeams", "MSTeams"], Risk::Aman));
-    v.push(appx("solitaire", "Solitaire Collection", &["Microsoft.MicrosoftSolitaireCollection"], Risk::Aman));
-    v.push(appx("bing-news", "Bing News", &["Microsoft.BingNews"], Risk::Aman));
-    v.push(appx("bing-weather", "Bing Weather", &["Microsoft.BingWeather"], Risk::Aman));
-    v.push(appx("get-help", "Get Help", &["Microsoft.GetHelp"], Risk::Aman));
-    v.push(appx("tips", "Tips dan Get Started", &["Microsoft.Getstarted"], Risk::Aman));
-    v.push(appx("office-hub", "Office Hub", &["Microsoft.MicrosoftOfficeHub"], Risk::Aman));
+    v.push(appx(
+        "clipchamp",
+        "Clipchamp",
+        &["Clipchamp.Clipchamp"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "teams-consumer",
+        "Microsoft Teams versi konsumen",
+        &["MicrosoftTeams", "MSTeams"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "solitaire",
+        "Solitaire Collection",
+        &["Microsoft.MicrosoftSolitaireCollection"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "bing-news",
+        "Bing News",
+        &["Microsoft.BingNews"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "bing-weather",
+        "Bing Weather",
+        &["Microsoft.BingWeather"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "get-help",
+        "Get Help",
+        &["Microsoft.GetHelp"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "tips",
+        "Tips dan Get Started",
+        &["Microsoft.Getstarted"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "office-hub",
+        "Office Hub",
+        &["Microsoft.MicrosoftOfficeHub"],
+        Risk::Aman,
+    ));
     v.push(appx("people", "People", &["Microsoft.People"], Risk::Aman));
     v.push(appx("skype", "Skype", &["Microsoft.SkypeApp"], Risk::Aman));
-    v.push(appx("maps", "Windows Maps", &["Microsoft.WindowsMaps"], Risk::Aman));
-    v.push(appx("movies-tv", "Movies and TV", &["Microsoft.ZuneVideo"], Risk::Aman));
-    v.push(appx("groove", "Groove Music", &["Microsoft.ZuneMusic"], Risk::Aman));
-    v.push(appx("widgets", "Widgets dan Web Experience", &["MicrosoftWindows.Client.WebExperience"], Risk::Aman));
-    v.push(appx("copilot-app", "Aplikasi Copilot", &["Microsoft.Copilot", "Microsoft.Windows.Copilot"], Risk::Aman));
-    v.push(appx("dev-home", "Dev Home", &["Microsoft.Windows.DevHome"], Risk::Aman));
-    v.push(appx("feedback-hub", "Feedback Hub", &["Microsoft.WindowsFeedbackHub"], Risk::Aman));
-    v.push(appx("paint-3d", "Paint 3D", &["Microsoft.MSPaint"], Risk::Aman));
-    v.push(appx("viewer-3d", "3D Viewer", &["Microsoft.Microsoft3DViewer"], Risk::Aman));
-    v.push(appx("mixed-reality", "Mixed Reality Portal", &["Microsoft.MixedReality.Portal"], Risk::Aman));
-    v.push(appx("cortana-app", "Cortana", &["Microsoft.549981C3F5F10"], Risk::Aman));
-    v.push(appx("outlook-new", "Outlook baru", &["Microsoft.OutlookForWindows"], Risk::Aman));
-    v.push(appx("power-automate", "Power Automate", &["Microsoft.PowerAutomateDesktop"], Risk::Aman));
-    v.push(appx("quick-assist", "Quick Assist", &["MicrosoftCorporationII.QuickAssist"], Risk::Aman));
+    v.push(appx(
+        "maps",
+        "Windows Maps",
+        &["Microsoft.WindowsMaps"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "movies-tv",
+        "Movies and TV",
+        &["Microsoft.ZuneVideo"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "groove",
+        "Groove Music",
+        &["Microsoft.ZuneMusic"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "widgets",
+        "Widgets dan Web Experience",
+        &["MicrosoftWindows.Client.WebExperience"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "copilot-app",
+        "Aplikasi Copilot",
+        &["Microsoft.Copilot", "Microsoft.Windows.Copilot"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "dev-home",
+        "Dev Home",
+        &["Microsoft.Windows.DevHome"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "feedback-hub",
+        "Feedback Hub",
+        &["Microsoft.WindowsFeedbackHub"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "paint-3d",
+        "Paint 3D",
+        &["Microsoft.MSPaint"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "viewer-3d",
+        "3D Viewer",
+        &["Microsoft.Microsoft3DViewer"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "mixed-reality",
+        "Mixed Reality Portal",
+        &["Microsoft.MixedReality.Portal"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "cortana-app",
+        "Cortana",
+        &["Microsoft.549981C3F5F10"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "outlook-new",
+        "Outlook baru",
+        &["Microsoft.OutlookForWindows"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "power-automate",
+        "Power Automate",
+        &["Microsoft.PowerAutomateDesktop"],
+        Risk::Aman,
+    ));
+    v.push(appx(
+        "quick-assist",
+        "Quick Assist",
+        &["MicrosoftCorporationII.QuickAssist"],
+        Risk::Aman,
+    ));
     // Opsional: hanya bila pengguna memang tidak membutuhkannya.
-    v.push(appx("xbox-app", "Xbox Gaming App", &["Microsoft.GamingApp"], Risk::Opsional));
-    v.push(appx("xbox-overlay", "Xbox Game Bar dan overlay", &["Microsoft.XboxGamingOverlay", "Microsoft.XboxGameOverlay"], Risk::Opsional));
-    v.push(appx("phone-link", "Phone Link", &["Microsoft.YourPhone"], Risk::Opsional));
-    v.push(appx("onenote", "OneNote (bawaan)", &["Microsoft.Office.OneNote"], Risk::Opsional));
-    v.push(appx("todo", "Microsoft To Do", &["Microsoft.Todos"], Risk::Opsional));
-    v.push(appx("sound-recorder", "Sound Recorder", &["Microsoft.WindowsSoundRecorder", "Microsoft.WindowsVoiceRecorder"], Risk::Opsional));
-    v.push(appx("sticky-notes", "Sticky Notes", &["Microsoft.MicrosoftStickyNotes"], Risk::Opsional));
-    v.push(appx("alarms-clock", "Alarms and Clock", &["Microsoft.WindowsAlarms"], Risk::Opsional));
-    v.push(appx("camera", "Windows Camera", &["Microsoft.WindowsCamera"], Risk::Opsional));
-    v.push(appx("paint-new", "Paint", &["Microsoft.Paint"], Risk::Opsional));
+    v.push(appx(
+        "xbox-app",
+        "Xbox Gaming App",
+        &["Microsoft.GamingApp"],
+        Risk::Opsional,
+    ));
+    v.push(appx(
+        "xbox-overlay",
+        "Xbox Game Bar dan overlay",
+        &["Microsoft.XboxGamingOverlay", "Microsoft.XboxGameOverlay"],
+        Risk::Opsional,
+    ));
+    v.push(appx(
+        "phone-link",
+        "Phone Link",
+        &["Microsoft.YourPhone"],
+        Risk::Opsional,
+    ));
+    v.push(appx(
+        "onenote",
+        "OneNote (bawaan)",
+        &["Microsoft.Office.OneNote"],
+        Risk::Opsional,
+    ));
+    v.push(appx(
+        "todo",
+        "Microsoft To Do",
+        &["Microsoft.Todos"],
+        Risk::Opsional,
+    ));
+    v.push(appx(
+        "sound-recorder",
+        "Sound Recorder",
+        &[
+            "Microsoft.WindowsSoundRecorder",
+            "Microsoft.WindowsVoiceRecorder",
+        ],
+        Risk::Opsional,
+    ));
+    v.push(appx(
+        "sticky-notes",
+        "Sticky Notes",
+        &["Microsoft.MicrosoftStickyNotes"],
+        Risk::Opsional,
+    ));
+    v.push(appx(
+        "alarms-clock",
+        "Alarms and Clock",
+        &["Microsoft.WindowsAlarms"],
+        Risk::Opsional,
+    ));
+    v.push(appx(
+        "camera",
+        "Windows Camera",
+        &["Microsoft.WindowsCamera"],
+        Risk::Opsional,
+    ));
+    v.push(appx(
+        "paint-new",
+        "Paint",
+        &["Microsoft.Paint"],
+        Risk::Opsional,
+    ));
     // Edge: hati-hati, manual saja.
     v.push(simple(
         "microsoft-edge",
@@ -691,17 +874,24 @@ pub fn catalog() -> Vec<Action> {
         webview2_commands(),
     ));
 
-
     // ---------- Aplikasi pihak ketiga (sponsor, tidak pernah otomatis) ----------
     // Kategori ini juga manual penuh. Pengguna memilih sendiri.
     for (id, nama, pola) in [
         ("netflix", "Netflix (sponsor)", &["Netflix"][..]),
         ("disney", "Disney+ (sponsor)", &["Disney"][..]),
-        ("prime-video", "Amazon Prime Video (sponsor)", &["PrimeVideo"][..]),
+        (
+            "prime-video",
+            "Amazon Prime Video (sponsor)",
+            &["PrimeVideo"][..],
+        ),
         ("linkedin", "LinkedIn (sponsor)", &["LinkedIn"][..]),
         ("facebook", "Facebook (sponsor)", &["Facebook.Facebook"][..]),
         ("instagram", "Instagram (sponsor)", &["Instagram"][..]),
-        ("messenger", "Messenger (sponsor)", &["Facebook.Messenger"][..]),
+        (
+            "messenger",
+            "Messenger (sponsor)",
+            &["Facebook.Messenger"][..],
+        ),
         ("whatsapp", "WhatsApp (bawaan)", &["WhatsApp"][..]),
         ("iheart", "iHeartRadio (sponsor)", &["iHeartRadio"][..]),
         ("plex", "Plex (sponsor)", &["Plex"][..]),
@@ -722,17 +912,23 @@ pub fn catalog() -> Vec<Action> {
 
     // ---------- Privasi dan Telemetri ----------
     v.push(simple(
-        "diagtrack", Category::Privasi,
+        "diagtrack",
+        Category::Privasi,
         "Matikan layanan telemetri DiagTrack",
         "Menghentikan dan menonaktifkan layanan Connected User Experiences and Telemetry.",
-        Risk::Aman, true, false,
+        Risk::Aman,
+        true,
+        false,
         disable_service("DiagTrack"),
     ));
     v.push(simple(
-        "dmwappush", Category::Privasi,
+        "dmwappush",
+        Category::Privasi,
         "Matikan layanan dmwappushservice",
         "Menghentikan dan menonaktifkan layanan push pesan WAP yang dipakai telemetri.",
-        Risk::Aman, true, false,
+        Risk::Aman,
+        true,
+        false,
         disable_service("dmwappushservice"),
     ));
     v.push(simple(
@@ -746,49 +942,104 @@ pub fn catalog() -> Vec<Action> {
         ],
     ));
     v.push(simple(
-        "advertising-id", Category::Privasi,
+        "advertising-id",
+        Category::Privasi,
         "Matikan ID iklan",
         "Aplikasi tidak lagi memakai ID iklan untuk iklan yang dipersonalisasi.",
-        Risk::Aman, true, false,
-        vec![reg_dword(r"HKCU\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo", "Enabled", 0)],
+        Risk::Aman,
+        true,
+        false,
+        vec![reg_dword(
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo",
+            "Enabled",
+            0,
+        )],
     ));
     v.push(simple(
-        "activity-history", Category::Privasi,
+        "activity-history",
+        Category::Privasi,
         "Matikan riwayat aktivitas",
         "Windows berhenti menerbitkan dan mengunggah riwayat aktivitas pengguna.",
-        Risk::Aman, true, false,
+        Risk::Aman,
+        true,
+        false,
         vec![
-            reg_dword(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System", "PublishUserActivities", 0),
-            reg_dword(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System", "UploadUserActivities", 0),
-            reg_dword(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System", "EnableActivityFeed", 0),
+            reg_dword(
+                r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System",
+                "PublishUserActivities",
+                0,
+            ),
+            reg_dword(
+                r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System",
+                "UploadUserActivities",
+                0,
+            ),
+            reg_dword(
+                r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System",
+                "EnableActivityFeed",
+                0,
+            ),
         ],
     ));
     v.push(simple(
-        "app-launch-tracking", Category::Privasi,
+        "app-launch-tracking",
+        Category::Privasi,
         "Matikan pelacakan peluncuran aplikasi",
         "Windows berhenti mencatat aplikasi yang sering dibuka untuk saran di Start.",
-        Risk::Aman, true, false,
-        vec![reg_dword(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "Start_TrackProgs", 0)],
+        Risk::Aman,
+        true,
+        false,
+        vec![reg_dword(
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+            "Start_TrackProgs",
+            0,
+        )],
     ));
     v.push(simple(
-        "tailored-experiences", Category::Privasi,
+        "tailored-experiences",
+        Category::Privasi,
         "Matikan pengalaman yang disesuaikan",
         "Saran dan tips berbasis data diagnostik dimatikan.",
-        Risk::Aman, true, false,
+        Risk::Aman,
+        true,
+        false,
         vec![
-            reg_dword(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy", "TailoredExperiencesWithDiagnosticDataEnabled", 0),
-            reg_dword(r"HKCU\Software\Policies\Microsoft\Windows\CloudContent", "DisableTailoredExperiencesWithDiagnosticData", 1),
+            reg_dword(
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy",
+                "TailoredExperiencesWithDiagnosticDataEnabled",
+                0,
+            ),
+            reg_dword(
+                r"HKCU\Software\Policies\Microsoft\Windows\CloudContent",
+                "DisableTailoredExperiencesWithDiagnosticData",
+                1,
+            ),
         ],
     ));
     v.push(simple(
-        "copilot-off", Category::Privasi,
+        "copilot-off",
+        Category::Privasi,
         "Matikan Copilot",
         "Copilot dimatikan lewat kebijakan dan tombolnya disembunyikan dari taskbar.",
-        Risk::Aman, true, false,
+        Risk::Aman,
+        true,
+        false,
         vec![
-            reg_dword(r"HKCU\Software\Policies\Microsoft\Windows\WindowsCopilot", "TurnOffWindowsCopilot", 1),
-            reg_dword(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot", "TurnOffWindowsCopilot", 1),
-            reg_dword(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "ShowCopilotButton", 0),
+            reg_dword(
+                r"HKCU\Software\Policies\Microsoft\Windows\WindowsCopilot",
+                "TurnOffWindowsCopilot",
+                1,
+            ),
+            reg_dword(
+                r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot",
+                "TurnOffWindowsCopilot",
+                1,
+            ),
+            reg_dword(
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+                "ShowCopilotButton",
+                0,
+            ),
         ],
     ));
     v.push(simple(
@@ -803,20 +1054,38 @@ pub fn catalog() -> Vec<Action> {
         ],
     ));
     v.push(simple(
-        "cortana-off", Category::Privasi,
+        "cortana-off",
+        Category::Privasi,
         "Matikan Cortana",
         "Cortana dimatikan lewat kebijakan Windows Search.",
-        Risk::Aman, true, false,
-        vec![reg_dword(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search", "AllowCortana", 0)],
+        Risk::Aman,
+        true,
+        false,
+        vec![reg_dword(
+            r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search",
+            "AllowCortana",
+            0,
+        )],
     ));
     v.push(simple(
-        "bing-search-off", Category::Privasi,
+        "bing-search-off",
+        Category::Privasi,
         "Matikan pencarian web Bing di Start",
         "Pencarian di menu Start hanya mencari file dan aplikasi lokal, tanpa hasil web Bing.",
-        Risk::Aman, true, false,
+        Risk::Aman,
+        true,
+        false,
         vec![
-            reg_dword(r"HKCU\Software\Policies\Microsoft\Windows\Explorer", "DisableSearchBoxSuggestions", 1),
-            reg_dword(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Search", "BingSearchEnabled", 0),
+            reg_dword(
+                r"HKCU\Software\Policies\Microsoft\Windows\Explorer",
+                "DisableSearchBoxSuggestions",
+                1,
+            ),
+            reg_dword(
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Search",
+                "BingSearchEnabled",
+                0,
+            ),
         ],
     ));
     v.push(simple(
@@ -861,21 +1130,32 @@ pub fn catalog() -> Vec<Action> {
         disable_service("SysMain"),
     ));
     v.push(simple(
-        "fax", Category::Layanan,
+        "fax",
+        Category::Layanan,
         "Matikan layanan Fax",
         "Layanan faks dimatikan, hampir tidak pernah dipakai.",
-        Risk::Aman, true, false,
+        Risk::Aman,
+        true,
+        false,
         disable_service("Fax"),
     ));
     v.push(simple(
-        "remote-registry", Category::Layanan,
+        "remote-registry",
+        Category::Layanan,
         "Matikan Remote Registry",
         "Akses registry dari jarak jauh dimatikan, lebih aman.",
-        Risk::Aman, true, false,
+        Risk::Aman,
+        true,
+        false,
         disable_service("RemoteRegistry"),
     ));
     let mut xbox_cmds = Vec::new();
-    for s in ["XblAuthManager", "XblGameSave", "XboxGipSvc", "XboxNetApiSvc"] {
+    for s in [
+        "XblAuthManager",
+        "XblGameSave",
+        "XboxGipSvc",
+        "XboxNetApiSvc",
+    ] {
         xbox_cmds.extend(disable_service(s));
     }
     v.push(simple(
@@ -893,10 +1173,13 @@ pub fn catalog() -> Vec<Action> {
         disable_service("Spooler"),
     ));
     v.push(simple(
-        "wsearch", Category::Layanan,
+        "wsearch",
+        Category::Layanan,
         "Matikan pengindeksan Windows Search",
         "Pencarian file jadi lebih lambat, tapi beban disk dan CPU di latar belakang berkurang.",
-        Risk::Opsional, true, false,
+        Risk::Opsional,
+        true,
+        false,
         disable_service("WSearch"),
     ));
 
@@ -917,11 +1200,18 @@ pub fn catalog() -> Vec<Action> {
 
     // ---------- Tweak Explorer ----------
     v.push(simple(
-        "show-extensions", Category::Explorer,
+        "show-extensions",
+        Category::Explorer,
         "Tampilkan ekstensi file",
         "Ekstensi seperti .exe, .pdf, dan .docx selalu terlihat di Explorer.",
-        Risk::Aman, true, false,
-        vec![reg_dword(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "HideFileExt", 0)],
+        Risk::Aman,
+        true,
+        false,
+        vec![reg_dword(
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+            "HideFileExt",
+            0,
+        )],
     ));
     v.push(simple(
         "classic-menu", Category::Explorer,
@@ -931,11 +1221,18 @@ pub fn catalog() -> Vec<Action> {
         vec![r#"reg.exe add "HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32" /ve /t REG_SZ /d "" /f"#.to_string()],
     ));
     v.push(simple(
-        "end-task", Category::Explorer,
+        "end-task",
+        Category::Explorer,
         "End Task dari klik kanan taskbar",
         "Klik kanan ikon aplikasi di taskbar menampilkan opsi End Task. Khusus Windows 11.",
-        Risk::Aman, true, true,
-        vec![reg_dword(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\TaskbarDeveloperSettings", "TaskbarEndTask", 1)],
+        Risk::Aman,
+        true,
+        true,
+        vec![reg_dword(
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\TaskbarDeveloperSettings",
+            "TaskbarEndTask",
+            1,
+        )],
     ));
     v.push(simple(
         "widgets-taskbar", Category::Explorer,
@@ -954,11 +1251,18 @@ pub fn catalog() -> Vec<Action> {
         ],
     ));
     v.push(simple(
-        "taskbar-left", Category::Explorer,
+        "taskbar-left",
+        Category::Explorer,
         "Ikon taskbar rata kiri",
         "Ikon taskbar pindah ke kiri seperti Windows 10. Khusus Windows 11.",
-        Risk::Opsional, true, true,
-        vec![reg_dword(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "TaskbarAl", 0)],
+        Risk::Opsional,
+        true,
+        true,
+        vec![reg_dword(
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+            "TaskbarAl",
+            0,
+        )],
     ));
     v.push(simple(
         "numlock", Category::Explorer,
@@ -982,6 +1286,10 @@ pub enum UpdateMode {
     /// Update keamanan/kualitas jalan, driver tidak otomatis,
     /// upgrade besar diblokir.
     RecommendedFull,
+    /// Tanpa update otomatis: kebijakan NoAutoUpdate, driver dan
+    /// upgrade besar diblokir, Store tidak auto-download, tetapi
+    /// layanan update tetap hidup untuk cek manual.
+    NoAutoUpdate,
     /// Windows Update mati total, bisa dibalikkan ke Normal.
     FullyOff,
 }
@@ -992,6 +1300,7 @@ impl UpdateMode {
             UpdateMode::Normal => "Normal",
             UpdateMode::RecommendedHalf => t("Recommended Half", "Rekomendasi Half"),
             UpdateMode::RecommendedFull => t("Recommended Full", "Rekomendasi Full"),
+            UpdateMode::NoAutoUpdate => t("No Auto Update", "Tanpa Update Otomatis"),
             UpdateMode::FullyOff => t("Fully Off", "Full mati"),
         }
     }
@@ -1000,14 +1309,16 @@ impl UpdateMode {
             UpdateMode::Normal => t("Windows defaults. Updates and drivers download automatically, major upgrades are free. Applying this removes every Windows Update policy this app set.", "Bawaan Windows. Update dan driver terunduh otomatis, upgrade besar bebas. Menerapkan mode ini menghapus semua kebijakan Windows Update yang dipasang aplikasi ini."),
             UpdateMode::RecommendedHalf => t("Windows updates still run, but drivers are not downloaded automatically. Major upgrades stay free. Install drivers manually from the Driver module.", "Update Windows tetap jalan, tapi driver tidak terunduh otomatis. Upgrade besar tetap bebas. Pasang driver manual dari modul Driver."),
             UpdateMode::RecommendedFull => t("Security and quality updates still run, drivers are not downloaded automatically, and major upgrades such as Windows 10 to 11 are blocked by locking the target version. Install drivers manually from the Driver module.", "Update keamanan dan kualitas tetap jalan, driver tidak terunduh otomatis, dan upgrade besar seperti Windows 10 ke 11 diblokir dengan mengunci versi target. Pasang driver manual dari modul Driver."),
+            UpdateMode::NoAutoUpdate => t("Nothing updates automatically: Windows Update automatic updates are off by policy, drivers and major upgrades are blocked, and Microsoft Store apps do not auto-download. Update services stay alive, so you can still check manually in Settings. Warning, security patches only arrive when you check yourself. Fully reversible by applying Normal.", "Tidak ada yang terupdate otomatis: update otomatis Windows Update dimatikan lewat kebijakan, driver dan upgrade besar diblokir, dan aplikasi Microsoft Store tidak terunduh otomatis. Layanan update tetap hidup, jadi kamu tetap bisa cek manual di Settings. Perhatian, patch keamanan hanya datang kalau kamu cek sendiri. Bisa dibalikkan penuh dengan menerapkan Normal."),
             UpdateMode::FullyOff => t("Windows Update is fully off: update services disabled and automatic updates turned off through policy. Warning, no updates means no security patches. Fully reversible by applying Normal.", "Windows Update mati total: layanan update dinonaktifkan dan update otomatis dimatikan lewat kebijakan. Perhatian, tanpa update berarti tidak ada patch keamanan. Bisa dibalikkan penuh dengan menerapkan Normal."),
         }
     }
-    pub fn all() -> [UpdateMode; 4] {
+    pub fn all() -> [UpdateMode; 5] {
         [
             UpdateMode::Normal,
             UpdateMode::RecommendedHalf,
             UpdateMode::RecommendedFull,
+            UpdateMode::NoAutoUpdate,
             UpdateMode::FullyOff,
         ]
     }
@@ -1015,8 +1326,8 @@ impl UpdateMode {
 
 const AU_KEY: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU";
 pub const WU_KEY: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate";
-const DRIVER_SEARCH_KEY: &str =
-    r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching";
+const DRIVER_SEARCH_KEY: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching";
+pub const STORE_KEY: &str = r"HKLM\SOFTWARE\Policies\Microsoft\WindowsStore";
 
 fn remove_policy_value(value: &str) -> String {
     remove_value_ps(
@@ -1129,6 +1440,10 @@ fn layanan_update_hidup() -> Vec<String> {
         ),
         remove_policy_value("NoAutoUpdate"),
         remove_policy_value("AUOptions"),
+        remove_value_ps(
+            r"HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore",
+            "AutoDownload",
+        ),
     ]
 }
 
@@ -1147,6 +1462,22 @@ fn blokir_driver_wu() -> Vec<String> {
         reg_dword(WU_KEY, "ExcludeWUDriversInQualityUpdate", 1),
         reg_dword(DRIVER_SEARCH_KEY, "SearchOrderConfig", 0),
     ]
+}
+
+fn kunci_upgrade_besar(versi: Option<&WindowsVersion>) -> Vec<String> {
+    let mut cmds = Vec::new();
+    match versi {
+        Some(v) => {
+            cmds.push(reg_dword(WU_KEY, "TargetReleaseVersion", 1));
+            cmds.push(reg_sz(WU_KEY, "TargetReleaseVersionInfo", &v.display));
+            cmds.push(reg_sz(WU_KEY, "ProductVersion", &v.product));
+        }
+        None => {
+            cmds.push(ps("$cv = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'; $produk = if ([int]$cv.CurrentBuild -ge 22000) { 'Windows 11' } else { 'Windows 10' }; $wu = 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate'; New-Item -Path $wu -Force | Out-Null; Set-ItemProperty -Path $wu -Name TargetReleaseVersion -Value 1; Set-ItemProperty -Path $wu -Name TargetReleaseVersionInfo -Value $cv.DisplayVersion; Set-ItemProperty -Path $wu -Name ProductVersion -Value $produk"));
+        }
+    }
+    cmds.push(reg_dword(WU_KEY, "DisableOSUpgrade", 1));
+    cmds
 }
 
 pub fn update_commands(mode: UpdateMode, versi: Option<&WindowsVersion>) -> Vec<String> {
@@ -1174,22 +1505,20 @@ pub fn update_commands(mode: UpdateMode, versi: Option<&WindowsVersion>) -> Vec<
             cmds
         }
         UpdateMode::RecommendedFull => {
-            let mut cmds = Vec::new();
-            // Kunci versi target supaya tidak naik ke versi besar
-            // berikutnya, misalnya Windows 10 ke Windows 11.
-            match versi {
-                Some(v) => {
-                    cmds.push(reg_dword(WU_KEY, "TargetReleaseVersion", 1));
-                    cmds.push(reg_sz(WU_KEY, "TargetReleaseVersionInfo", &v.display));
-                    cmds.push(reg_sz(WU_KEY, "ProductVersion", &v.product));
-                }
-                None => {
-                    cmds.push(ps("$cv = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'; $produk = if ([int]$cv.CurrentBuild -ge 22000) { 'Windows 11' } else { 'Windows 10' }; $wu = 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate'; New-Item -Path $wu -Force | Out-Null; Set-ItemProperty -Path $wu -Name TargetReleaseVersion -Value 1; Set-ItemProperty -Path $wu -Name TargetReleaseVersionInfo -Value $cv.DisplayVersion; Set-ItemProperty -Path $wu -Name ProductVersion -Value $produk"));
-                }
-            }
-            cmds.push(reg_dword(WU_KEY, "DisableOSUpgrade", 1));
+            let mut cmds = kunci_upgrade_besar(versi);
             cmds.extend(blokir_driver_wu());
             cmds.extend(layanan_update_hidup());
+            cmds
+        }
+        UpdateMode::NoAutoUpdate => {
+            let mut cmds = kunci_upgrade_besar(versi);
+            cmds.extend(blokir_driver_wu());
+            // Layanan tetap hidup (beda dari FullyOff); ini juga
+            // membersihkan AUOptions. NoAutoUpdate dan kebijakan
+            // Store dipasang sesudahnya supaya tidak ikut terhapus.
+            cmds.extend(layanan_update_hidup());
+            cmds.push(reg_dword(AU_KEY, "NoAutoUpdate", 1));
+            cmds.push(reg_dword(STORE_KEY, "AutoDownload", 2));
             cmds
         }
         UpdateMode::FullyOff => {
@@ -1289,13 +1618,23 @@ mod tests {
         let cmds = edge_commands();
         assert_eq!(cmds.len(), 7);
         let semua = cmds.join("\n");
-        let posisi = |pola: &str| semua.find(pola).unwrap_or_else(|| panic!("tidak ada: {}", pola));
+        let posisi = |pola: &str| {
+            semua
+                .find(pola)
+                .unwrap_or_else(|| panic!("tidak ada: {}", pola))
+        };
         // Proses dan layanan update dimatikan sebelum uninstaller.
         assert!(posisi("Stop-Process -Name $nama") < posisi("--force-uninstall"));
-        assert!(posisi("foreach ($layanan in @('edgeupdate','edgeupdatem'))")
-            < posisi("--force-uninstall"));
+        assert!(
+            posisi("foreach ($layanan in @('edgeupdate','edgeupdatem'))")
+                < posisi("--force-uninstall")
+        );
         for proses in ["'msedge'", "'msedgewebview2'", "'MicrosoftEdgeUpdate'"] {
-            assert!(cmds[0].contains(proses), "proses {} tidak dimatikan", proses);
+            assert!(
+                cmds[0].contains(proses),
+                "proses {} tidak dimatikan",
+                proses
+            );
         }
         // Folder versi tertinggi yang berisi setup.exe, bukan asal
         // folder pertama.
@@ -1324,8 +1663,7 @@ mod tests {
         assert!(posisi("entri Uninstall dinetralkan") < posisi("--force-uninstall"));
         assert!(posisi("ClientState") < posisi("--force-uninstall"));
         assert!(semua.contains("{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}"));
-        assert!(posisi("--uninstall --msedge --system-level")
-            < posisi("jalur paksa dipakai"));
+        assert!(posisi("--uninstall --msedge --system-level") < posisi("jalur paksa dipakai"));
         assert!(posisi("jalur paksa dipakai") < posisi("takeown.exe"));
         assert!(posisi("takeown.exe") < posisi("Remove-Item -Path $folderPath"));
         assert!(semua.contains("sc.exe delete $svcName"));
@@ -1426,11 +1764,14 @@ mod tests {
         // proses selalu mendahului penghapusan paketnya.
         for a in cat.iter().filter(|a| a.is_app_removal()) {
             let semua = a.commands.join("\n");
-            if let (Some(matikan), Some(hapus)) = (
-                semua.find("Stop-Process"),
-                semua.find("Remove-AppxPackage"),
-            ) {
-                assert!(matikan < hapus, "{} menghapus sebelum mematikan proses", a.id);
+            if let (Some(matikan), Some(hapus)) =
+                (semua.find("Stop-Process"), semua.find("Remove-AppxPackage"))
+            {
+                assert!(
+                    matikan < hapus,
+                    "{} menghapus sebelum mematikan proses",
+                    a.id
+                );
             }
         }
     }
@@ -1452,7 +1793,12 @@ mod tests {
         // Pemetaan katalog tidak ada yang menunjuk proses terlindung.
         for a in catalog() {
             for p in proses_aplikasi(a.id) {
-                assert!(!proses_terlindung(p), "{} memetakan proses terlindung {}", a.id, p);
+                assert!(
+                    !proses_terlindung(p),
+                    "{} memetakan proses terlindung {}",
+                    a.id,
+                    p
+                );
             }
         }
         assert!(proses_terlindung("Explorer.EXE"));
@@ -1489,9 +1835,14 @@ mod tests {
         //    bila ada, keberhasilan dari pengecekan ulang.
         let office = cat.iter().find(|a| a.id == "office-hub").unwrap();
         let perintah = office.commands.last().unwrap();
-        assert!(perintah.contains("foreach ($paket in @(Get-AppxPackage -AllUsers *Microsoft.MicrosoftOfficeHub*"));
-        assert!(perintah.contains("Remove-AppxProvisionedPackage -Online -PackageName $paket.PackageName"));
-        assert!(perintah.contains("$sisa = @(Get-AppxPackage -AllUsers *Microsoft.MicrosoftOfficeHub*"));
+        assert!(perintah.contains(
+            "foreach ($paket in @(Get-AppxPackage -AllUsers *Microsoft.MicrosoftOfficeHub*"
+        ));
+        assert!(perintah
+            .contains("Remove-AppxProvisionedPackage -Online -PackageName $paket.PackageName"));
+        assert!(
+            perintah.contains("$sisa = @(Get-AppxPackage -AllUsers *Microsoft.MicrosoftOfficeHub*")
+        );
         assert!(perintah.contains("sudah tidak ada"));
         assert!(perintah.contains("exit 1"));
         // 3. Widgets: kebijakan Dsh cara utama, TaskbarDa best-effort.
@@ -1505,7 +1856,11 @@ mod tests {
         for mode in UpdateMode::all() {
             let cmds = update_commands(mode, None).join("\n");
             assert!(cmds.contains("sc.exe config WaaSMedicSvc"), "{:?}", mode);
-            assert!(cmds.contains("menolak sc.exe karena dilindungi"), "{:?}", mode);
+            assert!(
+                cmds.contains("menolak sc.exe karena dilindungi"),
+                "{:?}",
+                mode
+            );
             assert!(
                 cmds.contains("Services\\WaaSMedicSvc\" /v Start"),
                 "{:?}",
@@ -1530,13 +1885,11 @@ mod tests {
         assert!(perintah.contains(
             "Remove-AppxPackage -Package $paket.PackageFullName -AllUsers -ErrorAction Stop"
         ));
-        assert!(perintah.contains(
-            "Remove-AppxPackage -Package $paket.PackageFullName -ErrorAction Stop"
-        ));
+        assert!(perintah
+            .contains("Remove-AppxPackage -Package $paket.PackageFullName -ErrorAction Stop"));
         assert!(perintah.contains("foreach ($paket in $prov)"));
-        assert!(perintah.contains(
-            "Remove-AppxProvisionedPackage -Online -PackageName $paket.PackageName"
-        ));
+        assert!(perintah
+            .contains("Remove-AppxProvisionedPackage -Online -PackageName $paket.PackageName"));
         assert!(perintah.contains("dism.exe /Online /Remove-ProvisionedAppxPackage"));
         assert!(perintah.contains("'/PackageName:' + $paket.PackageName"));
         // Cek ulang membedakan paket terpasang dan provisioned,
@@ -1569,7 +1922,11 @@ mod tests {
         assert!(semua_edge.contains("foreach ($layanan in @('edgeupdate','edgeupdatem'))"));
         assert!(semua_edge.contains("Set-Service -Name $layanan -StartupType Disabled"));
         // Skrip AppX baru tetap bebas kutip ganda di dalamnya.
-        for c in office.commands.iter().filter(|c| c.starts_with("powershell.exe")) {
+        for c in office
+            .commands
+            .iter()
+            .filter(|c| c.starts_with("powershell.exe"))
+        {
             assert_eq!(c.matches('"').count(), 2, "kutip ganda nyasar di: {}", c);
         }
     }
@@ -1634,13 +1991,15 @@ mod tests {
         // Entri sisa persis milik paket itu dibersihkan dari
         // InboxApplications dan Staged, tidak menyentuh paket lain.
         assert!(perintah.contains("@('InboxApplications','Staged')"));
-        assert!(perintah.contains(
-            "$kunciSisa = $akarReg + '\\' + $sub + '\\' + $paket.PackageName"
-        ));
+        assert!(
+            perintah.contains("$kunciSisa = $akarReg + '\\' + $sub + '\\' + $paket.PackageName")
+        );
         assert!(perintah.contains("Remove-Item -Path $kunciSisa -Recurse -Force"));
         // Keberhasilan hantu hanya bila kunci Deprovisioned
         // terverifikasi ada, dan catatan akhirnya jujur.
-        assert!(perintah.contains("if (Test-Path $kunciDep) { $hantuBersih += $paket.PackageName }"));
+        assert!(
+            perintah.contains("if (Test-Path $kunciDep) { $hantuBersih += $paket.PackageName }")
+        );
         assert!(perintah.contains("$hantuBersih -notcontains $_.PackageName"));
         assert!(perintah.contains(
             "Entri provisioned yang tersisa hanya catatan registry tanpa berkas paket dan tidak bisa terpasang lagi karena kunci Deprovisioned sudah ditulis."
@@ -1649,7 +2008,11 @@ mod tests {
         assert!(perintah.contains("Paket terpasang Microsoft.MicrosoftOfficeHub masih ada:"));
         assert!(perintah.contains("exit 1"));
         // Skrip tetap bebas kutip ganda di dalamnya.
-        for c in office.commands.iter().filter(|c| c.starts_with("powershell.exe")) {
+        for c in office
+            .commands
+            .iter()
+            .filter(|c| c.starts_with("powershell.exe"))
+        {
             assert_eq!(c.matches('"').count(), 2, "kutip ganda nyasar di: {}", c);
         }
         // Jalur hantu berlaku generik: setiap perintah yang
@@ -1692,12 +2055,13 @@ mod tests {
         // tier adalah satu-satunya panduan rekomendasi, pengguna
         // mencentang sendiri. Tier harus selalu terisi masuk akal.
         let cat = catalog();
-        for tier in [Tier::Wajib, Tier::Disarankan, Tier::Opsional, Tier::HatiHati] {
-            assert!(
-                cat.iter().any(|a| a.tier == tier),
-                "tier {:?} kosong",
-                tier
-            );
+        for tier in [
+            Tier::Wajib,
+            Tier::Disarankan,
+            Tier::Opsional,
+            Tier::HatiHati,
+        ] {
+            assert!(cat.iter().any(|a| a.tier == tier), "tier {:?} kosong", tier);
         }
         // Print Spooler hati-hati, Xbox opsional.
         let spooler = cat.iter().find(|a| a.id == "spooler").unwrap();
@@ -1743,6 +2107,24 @@ mod tests {
         assert!(full.contains("SearchOrderConfig"));
         assert!(!full.contains("start= disabled"));
         assert!(!full.contains("NoAutoUpdate /t"));
+        // Full membersihkan kebijakan mode Tanpa Update Otomatis.
+        assert!(full.contains("AutoDownload"));
+        assert!(normal.contains("AutoDownload"));
+        assert!(half.contains("AutoDownload"));
+
+        // Tanpa Update Otomatis: kebijakan lengkap, layanan hidup.
+        let noauto = update_commands(UpdateMode::NoAutoUpdate, Some(&versi)).join("\n");
+        assert!(noauto.contains("NoAutoUpdate /t REG_DWORD /d 1"));
+        assert!(noauto.contains("ExcludeWUDriversInQualityUpdate /t REG_DWORD /d 1"));
+        assert!(noauto.contains("SearchOrderConfig"));
+        assert!(noauto.contains("TargetReleaseVersion /t REG_DWORD /d 1"));
+        assert!(noauto.contains("TargetReleaseVersionInfo"));
+        assert!(noauto.contains("ProductVersion"));
+        assert!(noauto.contains("DisableOSUpgrade /t REG_DWORD /d 1"));
+        assert!(noauto.contains("WindowsStore"));
+        assert!(noauto.contains("AutoDownload /t REG_DWORD /d 2"));
+        assert!(!noauto.contains("start= disabled"));
+        assert!(noauto.contains("sc.exe config UsoSvc start= auto"));
 
         // Fully Off: layanan mati dan kebijakan NoAutoUpdate.
         let off = update_commands(UpdateMode::FullyOff, None).join("\n");
@@ -1784,8 +2166,9 @@ mod tests {
         let hapus = remove_policy_value("NoAutoUpdate");
         assert!(hapus.contains("Get-ItemProperty"));
         assert!(hapus.contains("memang tidak ada, dilewati"));
-        assert!(hapus.find("Get-ItemProperty").unwrap()
-            < hapus.find("Remove-ItemProperty").unwrap());
+        assert!(
+            hapus.find("Get-ItemProperty").unwrap() < hapus.find("Remove-ItemProperty").unwrap()
+        );
     }
 
     #[test]
@@ -1816,11 +2199,23 @@ mod tests {
             assert_eq!(a.is_app_removal(), harapan, "aksi {}", a.id);
         }
         // Edge dan aplikasi sponsor termasuk, tweak tidak.
-        for id in ["microsoft-edge", "webview2", "candy-crush", "netflix", "whatsapp"] {
+        for id in [
+            "microsoft-edge",
+            "webview2",
+            "candy-crush",
+            "netflix",
+            "whatsapp",
+        ] {
             let a = cat.iter().find(|a| a.id == id).unwrap();
             assert!(a.is_app_removal(), "{}", id);
         }
-        for id in ["diagtrack", "sysmain", "spooler", "show-extensions", "cortana-off"] {
+        for id in [
+            "diagtrack",
+            "sysmain",
+            "spooler",
+            "show-extensions",
+            "cortana-off",
+        ] {
             let a = cat.iter().find(|a| a.id == id).unwrap();
             assert!(!a.is_app_removal(), "{}", id);
         }

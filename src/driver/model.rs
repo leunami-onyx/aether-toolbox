@@ -98,6 +98,85 @@ fn find_dev_end(s: &str) -> Option<usize> {
     }
 }
 
+/// Tombol clean install hanya untuk kandidat yang benar-benar lebih
+/// baru, atau device yang memang tidak punya driver (MissingDriver).
+/// Versi terpasang kosong pada device yang statusnya OK/Bermasalah
+/// berarti versi TIDAK DIKETAHUI, bukan tidak ada driver: kasus DAL
+/// di the test machine 2026-12-23, versi terbaca kosong padahal terpasang
+/// 1.48.2026.223, lalu katalog 1.46.2024.221 yang lebih lama
+/// ditawarkan sebagai update. Itu tidak boleh terulang.
+pub fn clean_install_available(status: DeviceStatus, installed: &str, candidate: &str) -> bool {
+    if candidate.trim().is_empty() {
+        return false;
+    }
+    if installed.trim().is_empty() {
+        return status == DeviceStatus::MissingDriver;
+    }
+    compare_versions(candidate, installed) == Ordering::Greater
+}
+
+/// True bila versi terpasang tidak diketahui padahal device punya
+/// driver (status bukan MissingDriver). Keadaan ini harus tampil
+/// jujur di UI, bukan dihitung missing atau update.
+pub fn installed_version_unknown(status: DeviceStatus, installed: &str) -> bool {
+    installed.trim().is_empty() && status != DeviceStatus::MissingDriver
+}
+
+/// Keadaan tombol Download and clean install di sebelah Find
+/// driver. Tombolnya SELALU dirender; keadaan ini hanya menentukan
+/// aktif atau tidak dan petunjuk apa yang tampil di bawahnya.
+/// Dulu tombol hanya dirender bila kandidat terpilih, jadi saat
+/// kandidat kosong tombolnya hilang sama sekali dan Imanuel tidak
+/// pernah melihatnya (tes ASUS 2026-12-20).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CleanInstallButton {
+    /// Belum ada device/kandidat terpilih: nonaktif + petunjuk.
+    DisabledNoCandidate,
+    /// Kandidat sama/lebih lama: nonaktif + alasan jujur.
+    DisabledNotNewer,
+    /// Versi terpasang tidak diketahui: nonaktif + alasan jujur.
+    /// Clean install tidak boleh jalan buta tanpa tahu versi dan
+    /// paket driver yang sedang terpasang.
+    DisabledUnknownVersion,
+    /// Kandidat lebih baru: aktif, klik membuka konfirmasi.
+    Ready,
+    /// Menunggu konfirmasi eksplisit pengguna.
+    Confirming,
+    /// Clean install sedang berjalan.
+    Installing,
+}
+
+pub fn clean_install_button_state(
+    has_candidate: bool,
+    newer: bool,
+    unknown_version: bool,
+    installing: bool,
+    confirming: bool,
+) -> CleanInstallButton {
+    if installing {
+        CleanInstallButton::Installing
+    } else if confirming && has_candidate && newer && !unknown_version {
+        CleanInstallButton::Confirming
+    } else if !has_candidate {
+        CleanInstallButton::DisabledNoCandidate
+    } else if unknown_version {
+        CleanInstallButton::DisabledUnknownVersion
+    } else if !newer {
+        CleanInstallButton::DisabledNotNewer
+    } else {
+        CleanInstallButton::Ready
+    }
+}
+
+/// Tinggi daftar kandidat responsif: sisakan ruang untuk tautan
+/// unduhan di bawahnya supaya terlihat tanpa scroll panel,
+/// termasuk di 1366x768. Tombol clean install sudah pindah ke
+/// sebelah Find driver di atas daftar, tidak lagi bergantung
+/// pada ruang di bawah daftar. Di layar besar daftar tumbuh.
+pub fn candidate_list_height(available: f32) -> f32 {
+    (available - 190.0).clamp(80.0, 420.0)
+}
+
 /// Bandingkan versi driver bertitik, misalnya 32.0.15.9652.
 /// Bagian non-angka diabaikan, bagian yang hilang dianggap 0.
 pub fn compare_versions(a: &str, b: &str) -> Ordering {
@@ -154,32 +233,163 @@ pub enum UpdateState {
     NoCatalog,
     CheckFailed,
     Skipped,
+    /// Device punya driver tetapi versinya tidak terbaca. Bukan
+    /// missing, bukan update: perbandingan tidak bisa dilakukan.
+    UnknownVersion,
 }
 
 /// Klasifikasi dari versi terpasang vs versi katalog terbaik.
-/// Versi katalog kosong tidak pernah diklaim lebih baru.
-pub fn classify_update(status: DeviceStatus, installed: &str, catalog: Option<&str>) -> UpdateState {
+/// Versi katalog kosong tidak pernah diklaim lebih baru. Versi
+/// terpasang kosong pada device berdriver adalah UnknownVersion,
+/// bukan Missing (kasus DAL the test machine 2026-12-23).
+pub fn classify_update(
+    status: DeviceStatus,
+    installed: &str,
+    catalog: Option<&str>,
+) -> UpdateState {
+    if status == DeviceStatus::MissingDriver {
+        return UpdateState::Missing;
+    }
+    if installed.trim().is_empty() {
+        return UpdateState::UnknownVersion;
+    }
     match catalog {
-        None => {
-            if status == DeviceStatus::MissingDriver { UpdateState::Missing } else { UpdateState::NoCatalog }
-        }
-        Some(v) if v.trim().is_empty() => {
-            if status == DeviceStatus::MissingDriver || installed.trim().is_empty() {
-                UpdateState::Missing
-            } else {
-                UpdateState::NoCatalog
-            }
-        }
+        None => UpdateState::NoCatalog,
+        Some(v) if v.trim().is_empty() => UpdateState::NoCatalog,
         Some(v) => {
-            if status == DeviceStatus::MissingDriver || installed.trim().is_empty() {
-                UpdateState::Missing
-            } else if compare_versions(v, installed) == Ordering::Greater {
+            if compare_versions(v, installed) == Ordering::Greater {
                 UpdateState::UpdateAvailable
             } else {
                 UpdateState::UpToDate
             }
         }
     }
+}
+
+/// Hasil keseluruhan cek katalog otomatis. Query yang gagal tidak
+/// boleh ditelan: 0 update dari puluhan HWID yang semuanya gagal
+/// adalah cek GAGAL, bukan "tidak ada update" (the test machine
+/// 2026-12-23: 67 HWID, ringkasan 0/0/0 padahal update yang
+/// sebelumnya ketemu ikut hilang).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CheckOutcome {
+    /// Semua query berhasil. Nol update berarti memang tidak ada.
+    Complete,
+    /// Sebagian query gagal: hasil tidak lengkap.
+    Incomplete,
+    /// Tidak ada satu pun query yang berhasil.
+    Failed,
+}
+
+pub fn classify_check_outcome(total: usize, succeeded: usize, failed: usize) -> CheckOutcome {
+    if total == 0 {
+        return CheckOutcome::Complete;
+    }
+    if succeeded == 0 {
+        return CheckOutcome::Failed;
+    }
+    if failed > 0 || succeeded + failed < total {
+        return CheckOutcome::Incomplete;
+    }
+    CheckOutcome::Complete
+}
+
+// ---------- Pencocokan Win32_PnPSignedDriver ----------
+
+/// Satu baris Win32_PnPSignedDriver dari scan.
+#[derive(Clone, Debug, Default)]
+pub struct SignedDriver {
+    pub device_id: String,
+    pub device_name: String,
+    pub driver_version: String,
+    pub driver_date: String,
+    pub driver_provider: String,
+    pub inf_name: String,
+}
+
+fn normalize_instance_id(raw: &str) -> String {
+    raw.trim().to_ascii_uppercase()
+}
+
+/// Buang segmen {GUID}# sesudah DRIVERENUM\: bentuk
+/// SWD\DRIVERENUM\{BABE...}#OEM_DAL_COMPONENT&4&...&1 dan
+/// SWD\DRIVERENUM\OEM_DAL_COMPONENT&4&...&1 adalah komponen
+/// yang sama, tetapi join exact DeviceID tidak pernah cocok
+/// di antara keduanya. Itulah sebab versi DAL terbaca kosong.
+fn strip_guid_segment(id: &str) -> String {
+    if let Some(pos) = id.find("\\{") {
+        if let Some(hash) = id[pos..].find("}#") {
+            return format!("{}{}", &id[..pos + 1], &id[pos + hash + 2..]);
+        }
+    }
+    id.to_string()
+}
+
+/// Buang indeks instance terakhir &<angka>: sesudah remove-device
+/// dan install ulang, komponen yang sama bisa muncul sebagai &0
+/// padahal sebelumnya &1 (kasus DAL), jadi verify exact ID
+/// melaporkan 'none' palsu.
+fn strip_instance_suffix(id: &str) -> String {
+    if let Some(pos) = id.rfind('&') {
+        let tail = &id[pos + 1..];
+        if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) {
+            return id[..pos].to_string();
+        }
+    }
+    id.to_string()
+}
+
+/// Tingkat kecocokan dua instance ID: 0 exact, 1 beda segmen
+/// GUID saja, 2 beda GUID dan/atau indeks instance. None bila
+/// bukan device/komponen yang sama.
+pub fn instance_match_tier(a: &str, b: &str) -> Option<u8> {
+    let a = normalize_instance_id(a);
+    let b = normalize_instance_id(b);
+    if a.is_empty() || b.is_empty() {
+        return None;
+    }
+    if a == b {
+        return Some(0);
+    }
+    let (a1, b1) = (strip_guid_segment(&a), strip_guid_segment(&b));
+    if a1 == b1 {
+        return Some(1);
+    }
+    if strip_instance_suffix(&a1) == strip_instance_suffix(&b1) {
+        return Some(2);
+    }
+    None
+}
+
+/// Pilih baris signed driver untuk satu instance: tingkat
+/// kecocokan terbaik menang; di tingkat yang sama versi
+/// tertinggi yang dipilih supaya hasilnya deterministik.
+pub fn pick_signed_driver<'a>(
+    rows: &'a [SignedDriver],
+    instance_id: &str,
+) -> Option<&'a SignedDriver> {
+    let mut best: Option<(u8, &SignedDriver)> = None;
+    for row in rows {
+        if row.driver_version.trim().is_empty() && row.inf_name.trim().is_empty() {
+            continue;
+        }
+        let Some(tier) = instance_match_tier(instance_id, &row.device_id) else {
+            continue;
+        };
+        let better = match best {
+            None => true,
+            Some((best_tier, best_row)) => {
+                tier < best_tier
+                    || (tier == best_tier
+                        && compare_versions(&row.driver_version, &best_row.driver_version)
+                            == Ordering::Greater)
+            }
+        };
+        if better {
+            best = Some((tier, row));
+        }
+    }
+    best.map(|(_, row)| row)
 }
 
 /// Parse keluaran JSON dari skrip scan PowerShell.
@@ -265,6 +475,64 @@ pub fn parse_scan_json(text: &str) -> Result<(SystemInfo, Vec<Device>), String> 
             inf_name: get("InfName"),
         });
     }
+    // Gabungkan daftar Win32_PnPSignedDriver terpisah. Join exact
+    // DeviceID di skrip scan gagal untuk SoftwareComponent yang
+    // bentuk ID-nya beda segmen {GUID}# (kasus DAL), jadi field
+    // kosong diisi dari baris signed driver yang cocok longgar.
+    let signed: Vec<SignedDriver> = match value.get("Drivers") {
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .map(|item| {
+                let get = |key: &str| -> String {
+                    item.get(key)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string()
+                };
+                SignedDriver {
+                    device_id: get("DeviceID"),
+                    device_name: get("DeviceName"),
+                    driver_version: get("DriverVersion"),
+                    driver_date: get("DriverDate"),
+                    driver_provider: get("DriverProvider"),
+                    inf_name: get("InfName"),
+                }
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    if !signed.is_empty() {
+        for device in &mut devices {
+            if !device.driver_version.is_empty() && !device.inf_name.is_empty() {
+                continue;
+            }
+            if let Some(row) = pick_signed_driver(&signed, &device.instance_id) {
+                if device.driver_version.is_empty() {
+                    device.driver_version = row.driver_version.clone();
+                }
+                if device.driver_date.is_empty() {
+                    device.driver_date = row.driver_date.clone();
+                }
+                if device.driver_provider.is_empty() {
+                    device.driver_provider = row.driver_provider.clone();
+                }
+                if device.inf_name.is_empty() {
+                    device.inf_name = row.inf_name.clone();
+                }
+                if device.status == DeviceStatus::MissingDriver
+                    && device.problem_code != 28
+                    && !device.driver_version.is_empty()
+                {
+                    device.status = if device.problem_code != 0 {
+                        DeviceStatus::Problem
+                    } else {
+                        DeviceStatus::Ok
+                    };
+                }
+            }
+        }
+    }
     // Masalah dan driver hilang di atas, lalu urut nama.
     devices.sort_by(|a, b| {
         let rank = |d: &Device| match d.status {
@@ -310,9 +578,177 @@ mod tests {
             compare_versions("32.0.16.1091", "32.0.15.9652"),
             Ordering::Greater
         );
-        assert_eq!(compare_versions("10.79.50.1003", "10.79.50.1003"), Ordering::Equal);
+        assert_eq!(
+            compare_versions("10.79.50.1003", "10.79.50.1003"),
+            Ordering::Equal
+        );
         assert_eq!(compare_versions("1.0", "1.0.1"), Ordering::Less);
         assert_eq!(compare_versions("", "1"), Ordering::Less);
+    }
+
+    #[test]
+    fn clean_install_hanya_kandidat_lebih_baru() {
+        use DeviceStatus::*;
+        assert!(clean_install_available(Ok, "10.0.1", "10.0.2"));
+        // Device memang tanpa driver: install aditif boleh.
+        assert!(clean_install_available(MissingDriver, "", "10.0.2"));
+        assert!(!clean_install_available(Ok, "10.0.2", "10.0.2"));
+        assert!(!clean_install_available(Ok, "10.0.3", "10.0.2"));
+        // Kasus DAL the test machine 2026-12-23: versi kosong pada device
+        // OK bukan berarti tidak ada driver. Downgrade katalog
+        // 1.46.2024.221 atas 1.48.2026.223 tidak boleh ditawarkan,
+        // dan versi tidak diketahui tidak boleh clean install.
+        assert!(!clean_install_available(Ok, "", "1.46.2024.221"));
+        assert!(!clean_install_available(Problem, "", "1.46.2024.221"));
+        assert!(!clean_install_available(
+            Ok,
+            "1.48.2026.223",
+            "1.46.2024.221"
+        ));
+        assert!(installed_version_unknown(Ok, ""));
+        assert!(!installed_version_unknown(MissingDriver, ""));
+        assert!(!installed_version_unknown(Ok, "1.48.2026.223"));
+    }
+
+    #[test]
+    fn keadaan_tombol_clean_install_selalu_ada() {
+        use super::CleanInstallButton::*;
+        // Belum ada kandidat: tombol tetap ada, nonaktif.
+        assert_eq!(
+            clean_install_button_state(false, false, false, false, false),
+            DisabledNoCandidate
+        );
+        // Kandidat sama/lebih lama: nonaktif dengan alasan.
+        assert_eq!(
+            clean_install_button_state(true, false, false, false, false),
+            DisabledNotNewer
+        );
+        // Versi terpasang tidak diketahui: nonaktif, alasan sendiri,
+        // mengalahkan kesan "lebih baru" dari versi kosong.
+        assert_eq!(
+            clean_install_button_state(true, true, true, false, false),
+            DisabledUnknownVersion
+        );
+        assert_eq!(
+            clean_install_button_state(true, true, true, false, true),
+            DisabledUnknownVersion
+        );
+        // Kandidat lebih baru: aktif.
+        assert_eq!(
+            clean_install_button_state(true, true, false, false, false),
+            Ready
+        );
+        // Konfirmasi dan berjalan mengalahkan keadaan lain.
+        assert_eq!(
+            clean_install_button_state(true, true, false, false, true),
+            Confirming
+        );
+        assert_eq!(
+            clean_install_button_state(true, true, false, true, true),
+            Installing
+        );
+        // Konfirmasi basi tanpa kandidat tidak mengaktifkan apa pun.
+        assert_eq!(
+            clean_install_button_state(false, false, false, false, true),
+            DisabledNoCandidate
+        );
+    }
+
+    #[test]
+    fn hasil_cek_katalog_gagal_tidak_ditelan() {
+        // Semua berhasil, nol update: memang tidak ada update.
+        assert_eq!(classify_check_outcome(67, 67, 0), CheckOutcome::Complete);
+        // Kasus the test machine 2026-12-23: 67 HWID, 0/0/0. Itu cek
+        // gagal, bukan semua up to date.
+        assert_eq!(classify_check_outcome(67, 0, 67), CheckOutcome::Failed);
+        assert_eq!(classify_check_outcome(67, 0, 0), CheckOutcome::Failed);
+        // Sebagian gagal: tidak lengkap, hasil yang ada tetap sah
+        // tetapi tidak boleh diklaim menyeluruh.
+        assert_eq!(
+            classify_check_outcome(67, 60, 7),
+            CheckOutcome::Incomplete
+        );
+        assert_eq!(classify_check_outcome(0, 0, 0), CheckOutcome::Complete);
+    }
+
+    #[test]
+    fn cocok_instance_software_component() {
+        let dengan_guid =
+            "SWD\\DRIVERENUM\\{BABE2782-EB1B-46A7-871A-F043D3200542}#OEM_DAL_COMPONENT&4&6B04085&1";
+        let tanpa_guid = "SWD\\DRIVERENUM\\OEM_DAL_COMPONENT&4&6B04085&1";
+        let indeks_lain = "SWD\\DRIVERENUM\\OEM_DAL_COMPONENT&4&6B04085&0";
+        assert_eq!(instance_match_tier(dengan_guid, dengan_guid), Some(0));
+        assert_eq!(instance_match_tier(dengan_guid, tanpa_guid), Some(1));
+        // Verify sesudah install: instance berubah &1 menjadi &0.
+        assert_eq!(instance_match_tier(dengan_guid, indeks_lain), Some(2));
+        assert_eq!(
+            instance_match_tier(dengan_guid, "SWD\\DRIVERENUM\\OEM_LAIN&4&6B04085&1"),
+            None
+        );
+        assert_eq!(
+            instance_match_tier("PCI\\VEN_8086&DEV_A360\\3&1&0&B0", tanpa_guid),
+            None
+        );
+        let rows = vec![
+            SignedDriver {
+                device_id: tanpa_guid.to_string(),
+                driver_version: "1.48.2026.223".to_string(),
+                inf_name: "oem3.inf".to_string(),
+                ..Default::default()
+            },
+            SignedDriver {
+                device_id: "SWD\\DRIVERENUM\\OEM_LAIN&4&6B04085&1".to_string(),
+                driver_version: "9.9.9.9".to_string(),
+                inf_name: "oem9.inf".to_string(),
+                ..Default::default()
+            },
+        ];
+        let picked = pick_signed_driver(&rows, dengan_guid).unwrap();
+        assert_eq!(picked.driver_version, "1.48.2026.223");
+        assert_eq!(picked.inf_name, "oem3.inf");
+    }
+
+    #[test]
+    fn parse_scan_isi_versi_dal_dari_signed_driver() {
+        // Bentuk persis kasus DAL: PnPEntity ber-GUID, versi dan
+        // INF kosong dari join exact, signed driver tanpa GUID.
+        let json = r#"{"Computer":{},"Devices":[
+          {"Name":"Intel(R) Dynamic Application Loader Host Interface","Class":"SoftwareComponent","Status":"OK","ProblemCode":0,
+           "InstanceId":"SWD\\DRIVERENUM\\{BABE2782-EB1B-46A7-871A-F043D3200542}#OEM_DAL_COMPONENT&4&6B04085&1",
+           "HardwareIDs":["SWC\\3C4852D6-D47B-4F46-B05E-B5EDC1AA440E"],
+           "DriverVersion":"","DriverDate":"","DriverProvider":"","InfName":""}
+        ],"Drivers":[
+          {"DeviceID":"SWD\\DRIVERENUM\\OEM_DAL_COMPONENT&4&6B04085&1",
+           "DeviceName":"Intel(R) Dynamic Application Loader Host Interface",
+           "DriverVersion":"1.48.2026.223","DriverDate":"2026-02-23",
+           "DriverProvider":"Intel","InfName":"oem3.inf"}
+        ]}"#;
+        let (_system, devices) = parse_scan_json(json).unwrap();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].driver_version, "1.48.2026.223");
+        assert_eq!(devices[0].inf_name, "oem3.inf");
+        assert_eq!(devices[0].status, DeviceStatus::Ok);
+        // Katalog yang lebih lama tidak lagi jadi update.
+        assert_eq!(
+            classify_update(
+                devices[0].status,
+                &devices[0].driver_version,
+                Some("1.46.2024.221")
+            ),
+            UpdateState::UpToDate
+        );
+    }
+
+    #[test]
+    fn tinggi_kandidat_1366x768_sisakan_tombol() {
+        // Panel detail ASUS: ruang tersisa kira-kira 330px setelah
+        // judul, info driver, dan baris Find driver + clean
+        // install. Daftar menyisakan 190px untuk tautan unduhan.
+        assert_eq!(candidate_list_height(330.0), 140.0);
+        assert!(candidate_list_height(330.0) + 190.0 <= 330.0);
+        // 1080p: daftar tumbuh, tidak dikunci kecil.
+        assert_eq!(candidate_list_height(650.0), 420.0);
+        assert_eq!(candidate_list_height(200.0), 80.0);
     }
 
     #[test]
@@ -433,12 +869,44 @@ mod serial_tests {
 
     #[test]
     fn klasifikasi_update() {
-        assert_eq!(classify_update(DeviceStatus::Ok, "1.0", Some("2.0")), UpdateState::UpdateAvailable);
-        assert_eq!(classify_update(DeviceStatus::Ok, "2.0", Some("2.0")), UpdateState::UpToDate);
-        assert_eq!(classify_update(DeviceStatus::Ok, "3.0", Some("2.0")), UpdateState::UpToDate);
-        assert_eq!(classify_update(DeviceStatus::MissingDriver, "", Some("2.0")), UpdateState::Missing);
-        assert_eq!(classify_update(DeviceStatus::Ok, "1.0", None), UpdateState::NoCatalog);
-        assert_eq!(classify_update(DeviceStatus::Ok, "1.0", Some("")), UpdateState::NoCatalog);
+        assert_eq!(
+            classify_update(DeviceStatus::Ok, "1.0", Some("2.0")),
+            UpdateState::UpdateAvailable
+        );
+        assert_eq!(
+            classify_update(DeviceStatus::Ok, "2.0", Some("2.0")),
+            UpdateState::UpToDate
+        );
+        assert_eq!(
+            classify_update(DeviceStatus::Ok, "3.0", Some("2.0")),
+            UpdateState::UpToDate
+        );
+        assert_eq!(
+            classify_update(DeviceStatus::MissingDriver, "", Some("2.0")),
+            UpdateState::Missing
+        );
+        assert_eq!(
+            classify_update(DeviceStatus::Ok, "1.0", None),
+            UpdateState::NoCatalog
+        );
+        assert_eq!(
+            classify_update(DeviceStatus::Ok, "1.0", Some("")),
+            UpdateState::NoCatalog
+        );
+        // Versi kosong pada device berdriver: bukan missing,
+        // bukan update, berapa pun versi katalognya.
+        assert_eq!(
+            classify_update(DeviceStatus::Ok, "", Some("1.46.2024.221")),
+            UpdateState::UnknownVersion
+        );
+        assert_eq!(
+            classify_update(DeviceStatus::Ok, "", None),
+            UpdateState::UnknownVersion
+        );
+        assert_eq!(
+            classify_update(DeviceStatus::Problem, "", Some("2.0")),
+            UpdateState::UnknownVersion
+        );
     }
 
     #[test]

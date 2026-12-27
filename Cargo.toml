@@ -1,8 +1,8 @@
 [package]
 name = "aether-toolbox"
-version = "0.3.3"
+version = "0.4.4"
 edition = "2021"
-description = "Aether Toolbox: Unbloat, Driver, OEM Apps, and Device Info in one lightweight Rust exe"
+description = "Aether Toolbox: Unbloat, Driver, Cleanup, OEM Apps, and Device Info in one lightweight Rust exe"
 license = "MIT"
 
 [dependencies]
@@ -11,6 +11,7 @@ serde_json = "1"
 sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 
 [target.'cfg(not(windows))'.dependencies]

@@ -170,9 +170,9 @@ mod tests {
 
     #[test]
     fn cocok_model_spesifik_duluan() {
-        let rows = matching_entries("Acer", "Predator PT315-51");
+        let rows = matching_entries("Acer", "the test machine PT315-51");
         assert!(!rows.is_empty());
-        assert_eq!(rows[0].name, "Predator Sense");
+        assert_eq!(rows[0].name, "the test machine Sense");
         let rows = matching_entries("ASUSTeK COMPUTER INC.", "X455LAB");
         assert_eq!(rows[0].name, "ATK Package");
         assert!(rows.iter().any(|e| e.name == "MyASUS"));
@@ -208,7 +208,11 @@ mod tests {
                 "URL tidak resmi: {}",
                 entry.url
             );
-            assert!(!entry.verified.is_empty(), "belum terverifikasi: {}", entry.name);
+            assert!(
+                !entry.verified.is_empty(),
+                "belum terverifikasi: {}",
+                entry.name
+            );
         }
     }
 }

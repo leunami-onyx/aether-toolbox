@@ -2,9 +2,9 @@
 //! Win32_PnPEntity memberi status dan kode masalah,
 //! Win32_PnPSignedDriver memberi versi driver terpasang.
 
-use crate::driver::model::{Device, SystemInfo};
 #[cfg(windows)]
 use crate::driver::model::parse_scan_json;
+use crate::driver::model::{Device, SystemInfo};
 
 #[cfg(windows)]
 const SCAN_SCRIPT: &str = r#"
@@ -51,7 +51,22 @@ $hasil = foreach ($d in Get-CimInstance Win32_PnPEntity) {
         InfName        = if ($drv) { [string]$drv.InfName } else { '' }
     }
 }
-[PSCustomObject]@{ Computer = $komputer; Devices = @($hasil) } | ConvertTo-Json -Depth 4 -Compress
+# Daftar signed driver terpisah: join exact DeviceID di atas gagal
+# untuk SoftwareComponent yang bentuk ID-nya beda segmen {GUID}#
+# (SWD\DRIVERENUM), jadi Rust mencocokkan ulang secara longgar.
+$signed = foreach ($s in Get-CimInstance Win32_PnPSignedDriver) {
+    $tgl = ''
+    if ($s.DriverDate) { $tgl = $s.DriverDate.ToString('yyyy-MM-dd') }
+    [PSCustomObject]@{
+        DeviceID       = [string]$s.DeviceID
+        DeviceName     = [string]$s.DeviceName
+        DriverVersion  = [string]$s.DriverVersion
+        DriverDate     = $tgl
+        DriverProvider = [string]$s.DriverProviderName
+        InfName        = [string]$s.InfName
+    }
+}
+[PSCustomObject]@{ Computer = $komputer; Devices = @($hasil); Drivers = @($signed) } | ConvertTo-Json -Depth 4 -Compress
 "#;
 
 #[cfg(windows)]
@@ -91,7 +106,7 @@ pub fn scan_devices(log: &mut dyn FnMut(&str)) -> Result<(SystemInfo, Vec<Device
     Ok((
         SystemInfo {
             manufacturer: "Acer".to_string(),
-            model: "Predator PT315-51 (DEMO)".to_string(),
+            model: "the test machine PT315-51 (DEMO)".to_string(),
             serial: "NHQ2XAA0012345678".to_string(),
             windows: "DEMO Windows 10 22H2 build 19045".to_string(),
             cpu: "DEMO Intel Core i5".to_string(),

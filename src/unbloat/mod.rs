@@ -1,21 +1,21 @@
 pub mod actions;
-pub mod detect;
 pub mod brave;
+pub mod detect;
 pub mod engine;
 pub mod icons;
-pub mod lang;
 pub mod ikon;
+pub mod lang;
 pub mod status;
 
-use actions::{catalog, Action, Category, Tier, UpdateMode, WindowsVersion};
 use crate::tf;
+use actions::{catalog, Action, Category, Tier, UpdateMode, WindowsVersion};
+use brave::BraveEvent;
 use detect::DetectedApp;
 use eframe::egui;
-use brave::BraveEvent;
 use engine::EngineEvent;
 use icons::{IconRequest, IconSource};
-use lang::t;
 use ikon::Ikon;
+use lang::t;
 use status::{ItemStatus, ScanResult};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -140,11 +140,23 @@ fn style_tema(palet: Palet, terang: bool) -> egui::Style {
     style.spacing.indent = 20.0;
     use egui::{FontFamily, FontId, TextStyle};
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(27.0, FontFamily::Proportional)),
+        (
+            TextStyle::Heading,
+            FontId::new(27.0, FontFamily::Proportional),
+        ),
         (TextStyle::Body, FontId::new(15.0, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(15.0, FontFamily::Proportional)),
-        (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
-        (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
+        (
+            TextStyle::Button,
+            FontId::new(15.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Small,
+            FontId::new(12.5, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(13.0, FontFamily::Monospace),
+        ),
     ]
     .into();
     style.visuals = visuals_tema(palet, terang);
@@ -195,7 +207,11 @@ fn tombol_ikon(
 ) -> egui::Response {
     let (rect, respons) = ui.allocate_exact_size(
         ukuran,
-        if aktif { egui::Sense::click() } else { egui::Sense::hover() },
+        if aktif {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
     );
     let isi = if !aktif {
         isi.gamma_multiply(0.55)
@@ -238,8 +254,7 @@ fn tombol_ikon_saja(
     terang: bool,
     tooltip: &str,
 ) -> egui::Response {
-    let (rect, respons) =
-        ui.allocate_exact_size(egui::vec2(ukuran, ukuran), egui::Sense::click());
+    let (rect, respons) = ui.allocate_exact_size(egui::vec2(ukuran, ukuran), egui::Sense::click());
     let isi = if dipilih {
         AKSEN
     } else if respons.hovered() {
@@ -260,7 +275,11 @@ fn tombol_ikon_saja(
         painter,
         ikon_rect,
         ikon,
-        if dipilih { egui::Color32::WHITE } else { warna_ikon(terang) },
+        if dipilih {
+            egui::Color32::WHITE
+        } else {
+            warna_ikon(terang)
+        },
     );
     respons.on_hover_text(tooltip)
 }
@@ -371,7 +390,10 @@ fn tier_chip(ui: &mut egui::Ui, tier: Tier, lebar: f32) {
         Tier::Wajib => (egui::Color32::from_rgb(200, 60, 45), egui::Color32::WHITE),
         Tier::Disarankan => (egui::Color32::from_rgb(45, 120, 70), egui::Color32::WHITE),
         Tier::Opsional => (KUNING, egui::Color32::BLACK),
-        Tier::HatiHati => (egui::Color32::from_rgb(120, 30, 30), egui::Color32::from_rgb(255, 190, 180)),
+        Tier::HatiHati => (
+            egui::Color32::from_rgb(120, 30, 30),
+            egui::Color32::from_rgb(255, 190, 180),
+        ),
     };
     chip_lebar(ui, tier.label(), bg, fg, Some(lebar));
 }
@@ -465,7 +487,11 @@ fn tombol_detail(
     tombol_ikon(
         ui,
         Ikon::Info,
-        if terbuka { t("Close", "Tutup") } else { "Detail" },
+        if terbuka {
+            t("Close", "Tutup")
+        } else {
+            "Detail"
+        },
         egui::vec2(lebar, 34.0),
         palet.kontrol,
         palet.teks,
@@ -739,7 +765,11 @@ impl UnbloatApp {
                 .iter()
                 .filter(|a| kategori.map(|k| a.category == k).unwrap_or(true))
                 .filter(|a| engine::action_visible(a, self.build))
-                .map(|a| self.statuses.get(a.id).unwrap_or(&ItemStatus::TidakDiketahui)),
+                .map(|a| {
+                    self.statuses
+                        .get(a.id)
+                        .unwrap_or(&ItemStatus::TidakDiketahui)
+                }),
         )
     }
 
@@ -835,16 +865,24 @@ impl UnbloatApp {
             return None;
         }
         Some(if self.category == Category::Update {
-            t("Pick a Windows Update mode first.", "Pilih mode Windows Update dulu.")
+            t(
+                "Pick a Windows Update mode first.",
+                "Pilih mode Windows Update dulu.",
+            )
         } else {
-            t("No items are checked in this category.", "Tidak ada item dicentang di kategori ini.")
+            t(
+                "No items are checked in this category.",
+                "Tidak ada item dicentang di kategori ini.",
+            )
         })
     }
 
     fn start_apply(&mut self) {
         let plan = self.rencana_kategori();
         if plan.is_empty() {
-            self.push_log(tf!("No items are checked in the {} category.", "Tidak ada item yang dicentang di kategori {}.",
+            self.push_log(tf!(
+                "No items are checked in the {} category.",
+                "Tidak ada item yang dicentang di kategori {}.",
                 self.category.label()
             ));
             return;
@@ -855,7 +893,9 @@ impl UnbloatApp {
         self.lanjut_tx = Some(lanjut_tx);
         self.running = true;
         self.confirm_open = false;
-        self.push_log(tf!("Started applying the {} category...", "Mulai menerapkan kategori {}...",
+        self.push_log(tf!(
+            "Started applying the {} category...",
+            "Mulai menerapkan kategori {}...",
             self.category.label()
         ));
         std::thread::spawn(move || {
@@ -872,7 +912,11 @@ impl UnbloatApp {
         let (tx, rx) = channel::<EngineEvent>();
         self.uninstall_rx = Some(rx);
         self.uninstall_running = Some(req.target.clone());
-        self.push_log(format!("{} {}...", t("Uninstalling", "Uninstall"), req.nama));
+        self.push_log(format!(
+            "{} {}...",
+            t("Uninstalling", "Uninstall"),
+            req.nama
+        ));
         let item = req.item;
         std::thread::spawn(move || {
             engine::run_single_uninstall(item, tx);
@@ -887,8 +931,18 @@ impl UnbloatApp {
         self.brave_done = false;
         self.brave_downloaded = 0;
         self.brave_total = None;
-        self.brave_status = t("Starting the Brave download...", "Memulai download Brave...").to_string();
-        self.push_log(t("Brave download started from the official Brave URL.", "Download Brave dimulai dari URL resmi Brave.").to_string());
+        self.brave_status = t(
+            "Starting the Brave download...",
+            "Memulai download Brave...",
+        )
+        .to_string();
+        self.push_log(
+            t(
+                "Brave download started from the official Brave URL.",
+                "Download Brave dimulai dari URL resmi Brave.",
+            )
+            .to_string(),
+        );
         std::thread::spawn(move || {
             brave::download_and_install(|event| {
                 let _ = tx.send(event);
@@ -994,15 +1048,18 @@ impl UnbloatApp {
             egui::StrokeKind::Inside,
         );
         let ikon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(22.0, 22.0));
-        ikon::gambar(ui.painter(), ikon_rect, ikon_cadangan, warna_ikon(self.tema_terang));
+        ikon::gambar(
+            ui.painter(),
+            ikon_rect,
+            ikon_cadangan,
+            warna_ikon(self.tema_terang),
+        );
     }
 
     pub fn poll_channels(&mut self, ctx: &egui::Context) {
         while let Ok((kunci, rgba)) = self.icon_rx.try_recv() {
-            let gambar = egui::ColorImage::from_rgba_unmultiplied(
-                [icons::UKURAN, icons::UKURAN],
-                &rgba,
-            );
+            let gambar =
+                egui::ColorImage::from_rgba_unmultiplied([icons::UKURAN, icons::UKURAN], &rgba);
             let tekstur = ctx.load_texture(
                 format!("ikon-{}", kunci),
                 gambar,
@@ -1024,14 +1081,12 @@ impl UnbloatApp {
                     }
                     let sebelum = self.selected.len();
                     let statuses = self.statuses.clone();
-                    self.selected.retain(|id| {
-                        !statuses
-                            .get(id)
-                            .map(|s| s.is_done())
-                            .unwrap_or(false)
-                    });
+                    self.selected
+                        .retain(|id| !statuses.get(id).map(|s| s.is_done()).unwrap_or(false));
                     if self.selected.len() != sebelum {
-                        self.push_log(tf!("{} already debloated actions were removed from the selection.", "{} tindakan yang sudah didebloat dikeluarkan dari pilihan.",
+                        self.push_log(tf!(
+                            "{} already debloated actions were removed from the selection.",
+                            "{} tindakan yang sudah didebloat dikeluarkan dari pilihan.",
                             sebelum - self.selected.len()
                         ));
                     }
@@ -1052,8 +1107,11 @@ impl UnbloatApp {
                     self.minta_ikon();
                     if self.is_windows() {
                         let (bersih, total) = self.ringkasan(None);
-                        self.push_log(tf!("Status scan finished: {} of {} already debloated.", "Status selesai dipindai: {} dari {} sudah didebloat.",
-                            bersih, total
+                        self.push_log(tf!(
+                            "Status scan finished: {} of {} already debloated.",
+                            "Status selesai dipindai: {} dari {} sudah didebloat.",
+                            bersih,
+                            total
                         ));
                     }
                     if self.minta_pindai_ulang {
@@ -1080,7 +1138,12 @@ impl UnbloatApp {
                     }
                     EngineEvent::ItemDone { id, name, ok } => {
                         if ok {
-                            self.push_log(format!("{}: {} ({})", t("Succeeded", "Berhasil"), name, id));
+                            self.push_log(format!(
+                                "{}: {} ({})",
+                                t("Succeeded", "Berhasil"),
+                                name,
+                                id
+                            ));
                         } else {
                             self.push_log(tf!("Finished with failure notes: {}. See the log for command details.", "Selesai dengan catatan gagal: {}. Lihat log untuk detail perintahnya.",
                                 name
@@ -1209,9 +1272,15 @@ impl UnbloatApp {
 }
 
 impl UnbloatApp {
-    pub fn tema_terang(&self) -> bool { self.tema_terang }
-    pub fn buka_kategori_update(&mut self) { self.category = Category::Update; }
-    pub fn bahasa_english(&self) -> bool { self.bahasa_english }
+    pub fn tema_terang(&self) -> bool {
+        self.tema_terang
+    }
+    pub fn buka_kategori_update(&mut self) {
+        self.category = Category::Update;
+    }
+    pub fn bahasa_english(&self) -> bool {
+        self.bahasa_english
+    }
     pub fn set_prefs(&mut self, terang: bool, english: bool, ctx: &egui::Context) {
         if self.tema_terang != terang {
             self.tema_terang = terang;
@@ -1230,7 +1299,7 @@ impl UnbloatApp {
         // utama tidak menyusut mendadak saat proses dimulai.
         egui::TopBottomPanel::bottom("log")
             .resizable(false)
-            .exact_height(98.0)
+            .exact_height(64.0)
             .frame(
                 egui::Frame::new()
                     .fill(self.palet.latar)
@@ -1743,7 +1812,9 @@ impl UnbloatApp {
                         |ui| {
                             ui.add(
                                 egui::Label::new(
-                                    egui::RichText::new(tf!("{}: {} items ready", "{}: {} item siap",
+                                    egui::RichText::new(tf!(
+                                        "{}: {} items ready",
+                                        "{}: {} item siap",
                                         self.category.label_singkat(),
                                         jumlah
                                     ))
@@ -1753,19 +1824,31 @@ impl UnbloatApp {
                                 .truncate(),
                             );
                             let catatan = if self.running {
-                                tf!("Applying the {} category...", "Sedang menerapkan kategori {}...",
+                                tf!(
+                                    "Applying the {} category...",
+                                    "Sedang menerapkan kategori {}...",
                                     self.category.label()
                                 )
                             } else if self.uninstall_running.is_some() {
-                                t("Uninstalling one app...", "Sedang uninstall satu aplikasi...").to_string()
+                                t(
+                                    "Uninstalling one app...",
+                                    "Sedang uninstall satu aplikasi...",
+                                )
+                                .to_string()
                             } else if let Some(alasan) = alasan {
                                 alasan.to_string()
                             } else if self.restore_point {
-                                t("Restore point on. Other categories are not included.", "Restore point aktif. Kategori lain tidak ikut.")
-                                    .to_string()
+                                t(
+                                    "Restore point on. Other categories are not included.",
+                                    "Restore point aktif. Kategori lain tidak ikut.",
+                                )
+                                .to_string()
                             } else {
-                                t("Restore point off. Other categories are not included.", "Restore point nonaktif. Kategori lain tidak ikut.")
-                                    .to_string()
+                                t(
+                                    "Restore point off. Other categories are not included.",
+                                    "Restore point nonaktif. Kategori lain tidak ikut.",
+                                )
+                                .to_string()
                             };
                             ui.add(
                                 egui::Label::new(
@@ -1777,46 +1860,43 @@ impl UnbloatApp {
                             );
                         },
                     );
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            let label = tf!("Apply {} ({} items)", "Terapkan {} ({} item)",
-                                self.category.label_singkat(),
-                                jumlah
-                            );
-                            if tombol_aksen_lebar(
-                                ui,
-                                Ikon::Cek,
-                                &label,
-                                self.can_apply() && jumlah > 0,
-                                lebar_terapkan,
-                            )
-                            .clicked()
-                            {
-                                self.confirm_open = true;
-                            }
-                            if tombol_netral(
-                                ui,
-                                Ikon::Terminal,
-                                t("Preview commands", "Pratinjau perintah"),
-                                egui::vec2(lebar_pratinjau, 42.0),
-                                self.palet,
-                                self.tema_terang,
-                                true,
-                            )
-                            .clicked()
-                            {
-                                self.preview_open = true;
-                            }
-                            let (rect, _) = ui.allocate_exact_size(
-                                egui::vec2(24.0, 24.0),
-                                egui::Sense::hover(),
-                            );
-                            if self.sibuk() {
-                                ui.put(rect, egui::Spinner::new());
-                            }
-                        },
-                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let label = tf!(
+                            "Apply {} ({} items)",
+                            "Terapkan {} ({} item)",
+                            self.category.label_singkat(),
+                            jumlah
+                        );
+                        if tombol_aksen_lebar(
+                            ui,
+                            Ikon::Cek,
+                            &label,
+                            self.can_apply() && jumlah > 0,
+                            lebar_terapkan,
+                        )
+                        .clicked()
+                        {
+                            self.confirm_open = true;
+                        }
+                        if tombol_netral(
+                            ui,
+                            Ikon::Terminal,
+                            t("Preview commands", "Pratinjau perintah"),
+                            egui::vec2(lebar_pratinjau, 42.0),
+                            self.palet,
+                            self.tema_terang,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            self.preview_open = true;
+                        }
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
+                        if self.sibuk() {
+                            ui.put(rect, egui::Spinner::new());
+                        }
+                    });
                 });
             });
 
@@ -2068,23 +2148,11 @@ impl UnbloatApp {
     /// Kolom nama dua baris dengan lebar sisa yang tetap: nama
     /// terpotong rapi, baris kedua selalu ada, kolom kanan tidak
     /// pernah bergeser.
-    fn kolom_nama(
-        &self,
-        ui: &mut egui::Ui,
-        nama: &str,
-        sub: &str,
-        redup: bool,
-        kolom: LebarKolom,
-    ) {
+    fn kolom_nama(&self, ui: &mut egui::Ui, nama: &str, sub: &str, redup: bool, kolom: LebarKolom) {
         // Lebar kanan dihitung persis: chip, tombol, slot spinner,
         // dan jarak antar elemen, supaya nama tidak pernah masuk
         // ke wilayah chip. Nama panjang terpotong dengan elipsis.
-        let kanan = kolom.status
-            + kolom.tier
-            + kolom.uninstall
-            + kolom.detail
-            + 20.0
-            + 12.0 * 4.0;
+        let kanan = kolom.status + kolom.tier + kolom.uninstall + kolom.detail + 20.0 + 12.0 * 4.0;
         let lebar = (ui.available_width() - kanan).max(48.0);
         ui.allocate_ui_with_layout(
             egui::vec2(lebar, 48.0),
@@ -2122,8 +2190,7 @@ impl UnbloatApp {
     /// Slot spinner 20px yang selalu dipesan di samping tombol
     /// Uninstall, supaya chip tidak bergeser saat proses berjalan.
     fn slot_spinner(ui: &mut egui::Ui, tampil: bool) {
-        let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
         if tampil {
             ui.put(rect, egui::Spinner::new());
         }
@@ -2133,8 +2200,8 @@ impl UnbloatApp {
         let selesai = status.is_done();
         let terbuka = self.expanded.contains(action.id);
         let tampil_uninstall = action.is_app_removal();
-        let sedang_dihapus = self.uninstall_running
-            == Some(UninstallTarget::Aksi(action.id.to_string()));
+        let sedang_dihapus =
+            self.uninstall_running == Some(UninstallTarget::Aksi(action.id.to_string()));
         let uninstall_aktif = self.uninstall_aktif(status);
         let kolom = lebar_kolom(ui.available_width());
         egui::Frame::new()
@@ -2165,15 +2232,13 @@ impl UnbloatApp {
                         } else {
                             t("Permanent", "Permanen")
                         },
-                        if action.win11_only {
-                            " · Win 11"
-                        } else {
-                            ""
-                        }
+                        if action.win11_only { " · Win 11" } else { "" }
                     );
                     self.kolom_nama(ui, &action.name, &sub, selesai, kolom);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if tombol_detail(ui, terbuka, kolom.detail, self.palet, self.tema_terang).clicked() {
+                        if tombol_detail(ui, terbuka, kolom.detail, self.palet, self.tema_terang)
+                            .clicked()
+                        {
                             if terbuka {
                                 self.expanded.remove(action.id);
                             } else {
@@ -2181,7 +2246,14 @@ impl UnbloatApp {
                             }
                         }
                         if tampil_uninstall {
-                            if tombol_uninstall(ui, uninstall_aktif, sedang_dihapus, kolom.uninstall).clicked() {
+                            if tombol_uninstall(
+                                ui,
+                                uninstall_aktif,
+                                sedang_dihapus,
+                                kolom.uninstall,
+                            )
+                            .clicked()
+                            {
                                 self.uninstall_confirm = Some(UninstallRequest {
                                     target: UninstallTarget::Aksi(action.id.to_string()),
                                     nama: action.nama_aplikasi().to_string(),
@@ -2212,13 +2284,15 @@ impl UnbloatApp {
                     ui.add_space(8.0);
                     if action.tier == Tier::HatiHati && !selesai {
                         ui.label(
-                            egui::RichText::new(format!("{}: {}", t("Warning", "Peringatan"), action.desc))
-                                .color(MERAH),
+                            egui::RichText::new(format!(
+                                "{}: {}",
+                                t("Warning", "Peringatan"),
+                                action.desc
+                            ))
+                            .color(MERAH),
                         );
                     } else {
-                        ui.label(
-                            egui::RichText::new(&action.desc).color(self.palet.teks_redup),
-                        );
+                        ui.label(egui::RichText::new(&action.desc).color(self.palet.teks_redup));
                     }
                 }
             });
@@ -2228,8 +2302,8 @@ impl UnbloatApp {
     fn kartu_terdeteksi(&mut self, ui: &mut egui::Ui, app: &DetectedApp) {
         let kunci = format!("terdeteksi:{}", app.name);
         let terbuka = self.expanded.contains(&kunci);
-        let sedang_dihapus = self.uninstall_running
-            == Some(UninstallTarget::Terdeteksi(app.name.clone()));
+        let sedang_dihapus =
+            self.uninstall_running == Some(UninstallTarget::Terdeteksi(app.name.clone()));
         // Aplikasi ini ada di daftar karena terpasang, jadi belum bersih.
         let uninstall_aktif = self.uninstall_aktif(ItemStatus::Belum);
         let kolom = lebar_kolom(ui.available_width());
@@ -2265,16 +2339,20 @@ impl UnbloatApp {
                     }
                     self.kolom_nama(ui, &app.name, &sub, false, kolom);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if tombol_detail(ui, terbuka, kolom.detail, self.palet, self.tema_terang).clicked() {
+                        if tombol_detail(ui, terbuka, kolom.detail, self.palet, self.tema_terang)
+                            .clicked()
+                        {
                             if terbuka {
                                 self.expanded.remove(&kunci);
                             } else {
                                 self.expanded.insert(kunci.clone());
                             }
                         }
-                        if tombol_uninstall(ui, uninstall_aktif, sedang_dihapus, kolom.uninstall).clicked() {
-                            let hati_hati = app.tier == Tier::HatiHati
-                                || app.group == detect::AppGroup::Sistem;
+                        if tombol_uninstall(ui, uninstall_aktif, sedang_dihapus, kolom.uninstall)
+                            .clicked()
+                        {
+                            let hati_hati =
+                                app.tier == Tier::HatiHati || app.group == detect::AppGroup::Sistem;
                             self.uninstall_confirm = Some(UninstallRequest {
                                 target: UninstallTarget::Terdeteksi(app.name.clone()),
                                 nama: app.name.clone(),
@@ -2305,8 +2383,12 @@ impl UnbloatApp {
                     ui.add_space(8.0);
                     if app.tier == Tier::HatiHati || app.group == detect::AppGroup::Sistem {
                         ui.label(
-                            egui::RichText::new(format!("{}: {}", t("Warning", "Peringatan"), lang::terjemahkan_log(app.warning.clone())))
-                                .color(MERAH),
+                            egui::RichText::new(format!(
+                                "{}: {}",
+                                t("Warning", "Peringatan"),
+                                lang::terjemahkan_log(app.warning.clone())
+                            ))
+                            .color(MERAH),
                         );
                     } else if !app.warning.is_empty() {
                         ui.label(egui::RichText::new(&app.warning).color(self.palet.teks_redup));
@@ -2341,7 +2423,10 @@ impl UnbloatApp {
                     egui::RichText::new(if self.scanning {
                         t("Scanning status...", "Memindai status...")
                     } else if self.is_windows() {
-                        t("The mode is applied only from this category", "Mode diterapkan hanya dari kategori ini")
+                        t(
+                            "The mode is applied only from this category",
+                            "Mode diterapkan hanya dari kategori ini",
+                        )
                     } else {
                         t("Status is scanned on Windows", "Status dipindai di Windows")
                     })
@@ -2368,15 +2453,24 @@ impl UnbloatApp {
                 let (teks_mode, warna_mode) = match self.update_detected {
                     Some(mode) => (mode.label(), HIJAU),
                     None if self.scanning => (t("Scanning...", "Memindai..."), KUNING),
-                    None => (t("Custom / unknown", "Kustom / tidak diketahui"), egui::Color32::from_rgb(96, 104, 116)),
+                    None => (
+                        t("Custom / unknown", "Kustom / tidak diketahui"),
+                        egui::Color32::from_rgb(96, 104, 116),
+                    ),
                 };
                 chip_lebar(ui, teks_mode, warna_mode, egui::Color32::WHITE, Some(230.0));
                 let versi_teks = match &self.windows_version {
-                    Some(versi) => tf!("Installed version: {} (build {})", "Versi terpasang: {} (build {})",
+                    Some(versi) => tf!(
+                        "Installed version: {} (build {})",
+                        "Versi terpasang: {} (build {})",
                         versi.label(),
                         versi.build
                     ),
-                    None => t("Installed version not detected", "Versi terpasang tidak terdeteksi").to_string(),
+                    None => t(
+                        "Installed version not detected",
+                        "Versi terpasang tidak terdeteksi",
+                    )
+                    .to_string(),
                 };
                 ui.add(
                     egui::Label::new(
@@ -2393,21 +2487,60 @@ impl UnbloatApp {
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 let (teks_pin, warna_pin) = if self.scanning {
-                    (t("Major upgrade lock: scanning", "Kunci upgrade besar: memindai"), KUNING)
+                    (
+                        t(
+                            "Major upgrade lock: scanning",
+                            "Kunci upgrade besar: memindai",
+                        ),
+                        KUNING,
+                    )
                 } else if self.pin_aktif {
-                    (t("Major upgrade lock: active", "Kunci upgrade besar: aktif"), HIJAU)
+                    (
+                        t("Major upgrade lock: active", "Kunci upgrade besar: aktif"),
+                        HIJAU,
+                    )
                 } else {
-                    (t("Major upgrade lock: not active yet", "Kunci upgrade besar: belum aktif"), KUNING)
+                    (
+                        t(
+                            "Major upgrade lock: not active yet",
+                            "Kunci upgrade besar: belum aktif",
+                        ),
+                        KUNING,
+                    )
                 };
                 chip_lebar(ui, teks_pin, warna_pin, egui::Color32::WHITE, Some(272.0));
                 let (teks_driver, warna_driver) = if self.scanning {
-                    (t("Drivers from Windows Update: scanning", "Driver dari Windows Update: memindai"), KUNING)
+                    (
+                        t(
+                            "Drivers from Windows Update: scanning",
+                            "Driver dari Windows Update: memindai",
+                        ),
+                        KUNING,
+                    )
                 } else if self.driver_diblokir {
-                    (t("Drivers from Windows Update: blocked", "Driver dari Windows Update: diblokir"), HIJAU)
+                    (
+                        t(
+                            "Drivers from Windows Update: blocked",
+                            "Driver dari Windows Update: diblokir",
+                        ),
+                        HIJAU,
+                    )
                 } else {
-                    (t("Drivers from Windows Update: not blocked yet", "Driver dari Windows Update: belum diblokir"), KUNING)
+                    (
+                        t(
+                            "Drivers from Windows Update: not blocked yet",
+                            "Driver dari Windows Update: belum diblokir",
+                        ),
+                        KUNING,
+                    )
                 };
-                chip_lebar(ui, teks_driver, warna_driver, egui::Color32::WHITE, Some(330.0));
+                chip_lebar(
+                    ui,
+                    teks_driver,
+                    warna_driver,
+                    egui::Color32::WHITE,
+                    Some(330.0),
+                );
             },
         );
         ui.add_space(4.0);
@@ -2434,6 +2567,7 @@ impl UnbloatApp {
                                 UpdateMode::Normal => Ikon::Refresh,
                                 UpdateMode::RecommendedHalf => Ikon::Perisai,
                                 UpdateMode::RecommendedFull => Ikon::Perisai,
+                                UpdateMode::NoAutoUpdate => Ikon::Larang,
                                 UpdateMode::FullyOff => Ikon::Larang,
                             };
                             ikon::tampil_slot(ui, 24.0, 48.0, ikon_mode, warna_ikon(self.tema_terang));
@@ -2473,6 +2607,13 @@ impl UnbloatApp {
                     self.update_mode = mode;
                 }
                 ui.add_space(10.0);
+            }
+            if self.update_mode == UpdateMode::NoAutoUpdate {
+                banner(
+                    ui,
+                    MERAH,
+                    t("Warning: No Auto Update means security patches only arrive when you check manually in Settings. It is fully reversible: apply Normal mode to restore automatic updates.", "Perhatian: Tanpa Update Otomatis berarti patch keamanan hanya datang kalau kamu cek manual di Settings. Mode ini bisa dibalikkan penuh: terapkan mode Normal untuk memulihkan update otomatis."),
+                );
             }
             if self.update_mode == UpdateMode::FullyOff {
                 banner(
@@ -2785,14 +2926,35 @@ impl UnbloatApp {
                 ui.label(pesan);
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if tombol_netral(ui, Ikon::Silang, t("Cancel applying", "Batalkan penerapan"), egui::vec2(216.0, 42.0), self.palet, self.tema_terang, true).clicked()
+                    if tombol_netral(
+                        ui,
+                        Ikon::Silang,
+                        t("Cancel applying", "Batalkan penerapan"),
+                        egui::vec2(216.0, 42.0),
+                        self.palet,
+                        self.tema_terang,
+                        true,
+                    )
+                    .clicked()
                     {
                         if let Some(tx) = &self.lanjut_tx {
                             let _ = tx.send(false);
                         }
                         self.restore_fail_msg = None;
                     }
-                    if tombol_netral(ui, Ikon::Peringatan, t("Continue without a restore point", "Lanjut tanpa restore point"), egui::vec2(292.0, 42.0), self.palet, self.tema_terang, true).clicked()
+                    if tombol_netral(
+                        ui,
+                        Ikon::Peringatan,
+                        t(
+                            "Continue without a restore point",
+                            "Lanjut tanpa restore point",
+                        ),
+                        egui::vec2(292.0, 42.0),
+                        self.palet,
+                        self.tema_terang,
+                        true,
+                    )
+                    .clicked()
                     {
                         if let Some(tx) = &self.lanjut_tx {
                             let _ = tx.send(true);
@@ -2825,7 +2987,6 @@ fn banner(ui: &mut egui::Ui, warna: egui::Color32, teks: &str) {
     ui.add_space(8.0);
 }
 
-
 #[cfg(test)]
 mod tests_tema {
     use super::*;
@@ -2842,11 +3003,17 @@ mod tests_tema {
         assert_eq!(terang.spacing.window_margin, gelap.spacing.window_margin);
         assert_eq!(terang.spacing.indent, gelap.spacing.indent);
         assert_eq!(terang.spacing.icon_width, gelap.spacing.icon_width);
-        assert_eq!(terang.spacing.icon_width_inner, gelap.spacing.icon_width_inner);
+        assert_eq!(
+            terang.spacing.icon_width_inner,
+            gelap.spacing.icon_width_inner
+        );
         assert_eq!(terang.spacing.icon_spacing, gelap.spacing.icon_spacing);
         assert_eq!(terang.spacing.combo_width, gelap.spacing.combo_width);
         assert_eq!(terang.spacing.slider_width, gelap.spacing.slider_width);
-        assert_eq!(terang.spacing.text_edit_width, gelap.spacing.text_edit_width);
+        assert_eq!(
+            terang.spacing.text_edit_width,
+            gelap.spacing.text_edit_width
+        );
         assert_eq!(terang.spacing.scroll, gelap.spacing.scroll);
         for (gaya, font) in &terang.text_styles {
             assert_eq!(Some(font), gelap.text_styles.get(gaya));

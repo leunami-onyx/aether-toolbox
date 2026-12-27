@@ -58,8 +58,10 @@ impl Kanvas<'_> {
 
     fn garis(&self, titik: &[(f32, f32)]) {
         let poin: Vec<egui::Pos2> = titik.iter().map(|&(x, y)| self.t(x, y)).collect();
-        self.painter
-            .add(egui::Shape::line(poin, egui::Stroke::new(self.tebal, self.warna)));
+        self.painter.add(egui::Shape::line(
+            poin,
+            egui::Stroke::new(self.tebal, self.warna),
+        ));
     }
 
     fn seg(&self, a: (f32, f32), b: (f32, f32)) {
@@ -108,8 +110,10 @@ impl Kanvas<'_> {
                 self.t(cx + r * sudut.cos(), cy + r * sudut.sin())
             })
             .collect();
-        self.painter
-            .add(egui::Shape::line(poin, egui::Stroke::new(self.tebal, self.warna)));
+        self.painter.add(egui::Shape::line(
+            poin,
+            egui::Stroke::new(self.tebal, self.warna),
+        ));
     }
 
     fn teks_tengah(&self, teks: &str) {
@@ -377,13 +381,7 @@ pub fn tampil(ui: &mut egui::Ui, ukuran: f32, ikon: Ikon, warna: egui::Color32) 
 /// Slot ikon setinggi barisnya, ikon digambar persegi tepat
 /// di tengah slot. Dipakai di baris yang teksnya lebih tinggi
 /// dari ikon, supaya ikon tidak menempel ke atas.
-pub fn tampil_slot(
-    ui: &mut egui::Ui,
-    lebar: f32,
-    tinggi: f32,
-    ikon: Ikon,
-    warna: egui::Color32,
-) {
+pub fn tampil_slot(ui: &mut egui::Ui, lebar: f32, tinggi: f32, ikon: Ikon, warna: egui::Color32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(lebar, tinggi), egui::Sense::hover());
     let sisi = lebar.min(tinggi);
     let ikon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(sisi, sisi));
@@ -397,12 +395,34 @@ mod tests {
     #[test]
     fn semua_ikon_ada_dan_terpusat() {
         let semua = [
-            Ikon::Sampah, Ikon::Kotak, Ikon::Grid, Ikon::Refresh, Ikon::Perisai,
-            Ikon::Gear, Ikon::Folder, Ikon::Cek, Ikon::Info, Ikon::Terminal,
-            Ikon::Cari, Ikon::Silang, Ikon::Unduh, Ikon::Riwayat, Ikon::Corong,
-            Ikon::Matahari, Ikon::Bulan, Ikon::BahasaEn, Ikon::BahasaId,
-            Ikon::Sapu, Ikon::Jeda, Ikon::Lonceng, Ikon::Larang, Ikon::Jam,
-            Ikon::MataCoret, Ikon::Jendela, Ikon::Buku, Ikon::Peringatan,
+            Ikon::Sampah,
+            Ikon::Kotak,
+            Ikon::Grid,
+            Ikon::Refresh,
+            Ikon::Perisai,
+            Ikon::Gear,
+            Ikon::Folder,
+            Ikon::Cek,
+            Ikon::Info,
+            Ikon::Terminal,
+            Ikon::Cari,
+            Ikon::Silang,
+            Ikon::Unduh,
+            Ikon::Riwayat,
+            Ikon::Corong,
+            Ikon::Matahari,
+            Ikon::Bulan,
+            Ikon::BahasaEn,
+            Ikon::BahasaId,
+            Ikon::Sapu,
+            Ikon::Jeda,
+            Ikon::Lonceng,
+            Ikon::Larang,
+            Ikon::Jam,
+            Ikon::MataCoret,
+            Ikon::Jendela,
+            Ikon::Buku,
+            Ikon::Peringatan,
         ];
         assert_eq!(semua.len(), 28);
         // Rect tidak persegi: ikon tetap persegi di tengahnya.
